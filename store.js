@@ -188,7 +188,7 @@ async function pull() {
   if (QUEUE.length) return false;
   begin();
   try {
-    const r = await api('bootstrap');
+    const r = await api('bootstrap', { pinLen: LS.get('pinLen', 0) });
     if (!r.ok) throw new Error(r.error);
     if (QUEUE.length) { end(null); return false; } // có thay đổi mới trong lúc tải: lần sau
     applyData(r.data);

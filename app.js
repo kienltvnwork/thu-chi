@@ -240,7 +240,7 @@ async function startAuth() {
   try {
     const st = await api('status');
     if (!st.configured) S.auth = st.setupOpen ? { mode: 'setup', err: '' } : { mode: 'message', msg: 'Máy chủ chưa sẵn sàng. Hãy chạy hàm <b>setup</b> trong Apps Script một lần, rồi bấm Thử lại.' };
-    else S.auth = { mode: 'login', err: '' };
+    else { S.auth = { mode: 'login', err: '' }; if (st.pinLen) LS.set('pinLen', st.pinLen); }
   } catch (e) {
     S.auth = { mode: 'message', msg: navigator.onLine ? 'Không kết nối được máy chủ Apps Script.' : 'Cần có mạng để đăng nhập lần đầu.' };
   }
@@ -375,6 +375,7 @@ function viewHome() {
       <div class="split-stat">
         <div><small>Có thể chi</small><b class="num">${vnd(spendable())}</b></div>
         <div><small>Đang để dành</small><b class="num">${vnd(savedTotal())}</b></div>
+        ${debtStat()}
       </div>
       <div class="hscroll">${wallets}</div>
     </section>
@@ -467,10 +468,19 @@ function viewBudget() {
     <p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>`;
 }
 
+// Vay nợ ròng: người khác còn nợ mình trừ mình còn nợ người khác
+function debtLeft(kind) { return DEBTS.filter((d) => d.kind === kind).reduce((s, d) => s + Math.max(0, d.amount - d.paid), 0); }
+function debtStat() {
+  const lend = debtLeft('lend'), borrow = debtLeft('borrow'), net = lend - borrow;
+  const cls = net > 0 ? 'inc' : net < 0 ? 'exp' : '';
+  return `<button class="wide" data-act="sub" data-r="debts">
+    <span><small>Vay nợ</small><b class="num ${cls}">${net > 0 ? '+' : net < 0 ? '−' : ''}${vnd(Math.abs(net))}</b></span>
+    <span class="debt-sub num">Cho vay ${short(lend)}<br>Đi vay ${short(borrow)}</span><span class="chev">›</span></button>`;
+}
+
 function viewMore() {
   const item = (r, icon, sub) => `<button class="row" data-act="sub" data-r="${r}"><span class="ico">${icon}</span><span class="row-main"><div class="row-title">${SUBS[r]}</div><div class="row-sub">${sub}</div></span><span class="chev">›</span></button>`;
-  const lendLeft = DEBTS.filter((d) => d.kind === 'lend').reduce((s, d) => s + d.amount - d.paid, 0);
-  const borrowLeft = DEBTS.filter((d) => d.kind === 'borrow').reduce((s, d) => s + d.amount - d.paid, 0);
+  const lendLeft = debtLeft('lend'), borrowLeft = debtLeft('borrow');
   return `
     <div class="card list menu">
       ${item('wallets', '👛', `${WALLETS.length} ví · tổng ${short(netWorth())}`)}

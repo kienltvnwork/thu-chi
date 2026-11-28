@@ -1,5 +1,5 @@
 // Service worker: lưu sẵn giao diện để mở được khi mất mạng. Dữ liệu tiền không đi qua đây.
-const VERSION = 'stc-v1';
+const VERSION = 'stc-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {

@@ -125,13 +125,13 @@ function doPost(e) {
   try { body = JSON.parse(e.postData.contents); } catch (err) { return json_({ ok: false, error: 'Yêu cầu không hợp lệ' }); }
   try {
     const action = body.action;
-    if (action === 'status') return json_({ ok: true, configured: !!PROPS.getProperty('PIN_HASH'), setupOpen: PROPS.getProperty('SETUP_OPEN') === 'true' });
+    if (action === 'status') return json_({ ok: true, configured: !!PROPS.getProperty('PIN_HASH'), setupOpen: PROPS.getProperty('SETUP_OPEN') === 'true', pinLen: Number(PROPS.getProperty('PIN_LEN') || 0) });
     if (action === 'setup') return json_(firstRun_(body));
     if (action === 'login') return json_(login_(body.pin));
 
     if (!checkToken_(body.token)) return json_({ ok: false, auth: false, error: 'Phiên đăng nhập đã hết hạn' });
     switch (action) {
-      case 'bootstrap': return json_(bootstrap_());
+      case 'bootstrap': return json_(bootstrap_(body.pinLen));
       case 'sync': return json_(sync_(body.ops || []));
       case 'ai.parse': return json_(aiParse_(body.text, body.today));
       case 'ai.receipt': return json_(aiReceipt_(body.image, body.mediaType, body.today));
@@ -174,7 +174,7 @@ function firstRun_(b) {
   if (PROPS.getProperty('SETUP_OPEN') !== 'true') return { ok: false, error: 'Hãy chạy hàm setup trong Apps Script trước' };
   if (!validPin_(b.pin)) return { ok: false, error: 'PIN phải gồm 4–6 chữ số' };
   const salt = Utilities.getUuid();
-  PROPS.setProperties({ PIN_SALT: salt, PIN_HASH: hash_(salt + b.pin), SETUP_OPEN: 'false' });
+  PROPS.setProperties({ PIN_SALT: salt, PIN_HASH: hash_(salt + b.pin), PIN_LEN: String(String(b.pin).length), SETUP_OPEN: 'false' });
   if (b.claudeKey) PROPS.setProperty('CLAUDE_API_KEY', String(b.claudeKey).trim());
   return { ok: true, token: issueToken_() };
 }
@@ -184,7 +184,7 @@ function login_(pin) {
   if (lockUntil > Date.now()) return { ok: false, error: `Nhập sai quá nhiều lần. Thử lại sau ${Math.ceil((lockUntil - Date.now()) / 60000)} phút.` };
   if (!PROPS.getProperty('PIN_HASH')) return { ok: false, needSetup: true, error: 'Chưa cài đặt' };
   if (hash_(PROPS.getProperty('PIN_SALT') + pin) === PROPS.getProperty('PIN_HASH')) {
-    PROPS.setProperty('FAIL_COUNT', '0');
+    PROPS.setProperties({ FAIL_COUNT: '0', PIN_LEN: String(String(pin).length) });
     return { ok: true, token: issueToken_() };
   }
   const fails = Number(PROPS.getProperty('FAIL_COUNT') || 0) + 1;
@@ -197,7 +197,7 @@ function changePin_(oldPin, newPin) {
   if (hash_(PROPS.getProperty('PIN_SALT') + oldPin) !== PROPS.getProperty('PIN_HASH')) return { ok: false, error: 'PIN cũ không đúng' };
   if (!validPin_(newPin)) return { ok: false, error: 'PIN mới phải gồm 4–6 chữ số' };
   const salt = Utilities.getUuid();
-  PROPS.setProperties({ PIN_SALT: salt, PIN_HASH: hash_(salt + newPin) });
+  PROPS.setProperties({ PIN_SALT: salt, PIN_HASH: hash_(salt + newPin), PIN_LEN: String(String(newPin).length) });
   return { ok: true };
 }
 
@@ -248,7 +248,9 @@ function rates_() {
   return out;
 }
 
-function bootstrap_() {
+// pinLen: máy đã mở khóa bằng PIN báo độ dài PIN, để máy mới biết khi nào đủ số (cài trước bản này thì chưa có)
+function bootstrap_(pinLen) {
+  if (!PROPS.getProperty('PIN_LEN') && [4, 5, 6].includes(Number(pinLen))) PROPS.setProperty('PIN_LEN', String(pinLen));
   const data = {};
   Object.keys(TABLES).forEach((t) => { data[t] = readTable_(t); });
   return {
