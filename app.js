@@ -277,13 +277,15 @@ function renderTop() {
     ${pill}`;
   document.querySelectorAll('.tab').forEach((t) => {
     const r = t.dataset.r;
-    t.classList.toggle('active', r === S.route || (r === 'more' && isSub));
+    t.classList.toggle('active', r === S.route || (isSub && r === (S.backTo || 'more')));
   });
   const over = overBudgetList().length, badge = $('#budget-badge');
   badge.hidden = !over;
   badge.textContent = over;
   badge.parentElement.setAttribute('aria-label', over ? `Ngân sách, ${over} danh mục vượt` : 'Ngân sách');
-  setIconBadge(over);
+  const short_ = balanceInfo().net < 0, hb = $('#home-badge');
+  if (hb) { hb.hidden = !short_; hb.textContent = '!'; }
+  setIconBadge(over + (short_ ? 1 : 0));
 }
 
 // ---------- Chấm đỏ trên icon app (màn hình chính) ----------
@@ -348,14 +350,7 @@ function viewHome() {
   const left = totalBudget - used;
   const pct = Math.min(100, (used / totalBudget) * 100);
 
-  const wallets = [...SPEND_WALLETS(), ...SAVING_WALLETS()].map((w) => {
-    const b = balance(w.id), sv = w.kind === 'saving';
-    return `<button class="card wallet-card ${sv ? 'saving' : ''}" data-act="sub" data-r="${sv ? 'goals' : 'wallets'}">
-      <div class="w-ico">${w.icon}</div><div class="w-name">${w.name}</div>
-      <div class="w-bal num">${money(b, w.currency)}</div>
-      ${w.currency !== 'VND' ? `<div class="w-sub num">≈ ${vnd(b * RATES[w.currency])}</div>` : sv ? `<div class="w-sub">Để dành · ${GOALS.filter((g) => g.wallet === w.id).length} mục tiêu</div>` : ''}
-    </button>`;
-  }).join('');
+  const bal = balanceInfo();
 
   const watch = EXP_PARENTS()
     .map((p) => ({ pid: p.id, s: spent[p.id] || 0, l: budgetOf(p.id) }))
@@ -389,11 +384,11 @@ function viewHome() {
     <section class="section">
       <div class="section-head"><h2>Ví · tổng ${short(netWorth())}</h2><button class="link" data-act="sub" data-r="wallets">Chi tiết</button></div>
       <div class="split-stat">
-        <div><small>Có thể chi</small><b class="num">${vnd(spendable())}</b></div>
-        <div><small>Đang để dành</small><b class="num">${vnd(savedTotal())}</b></div>
+        <button class="wide main-stat" data-act="sub" data-r="wallets"><span><small>Có thể chi</small><b class="num">${vnd(spendable())}</b></span><span class="chev">›</span></button>
+        <button class="stat-btn ${bal.net < 0 ? 'alert' : ''}" data-act="balance"><small>Cân đối</small><b class="num ${bal.net < 0 ? 'exp' : 'inc'}">${bal.net < 0 ? '−' : bal.net > 0 ? '+' : ''}${vnd(Math.abs(bal.net))}</b><span class="stat-sub">${bal.net < 0 ? 'Đang thiếu · chạm để bù' : 'Dư sau ngân sách còn lại'}</span></button>
+        <button class="stat-btn" data-act="sub" data-r="goals"><small>Tiết kiệm</small><b class="num">${vnd(savedTotal())}</b><span class="stat-sub">${GOALS.length} mục tiêu</span></button>
         ${debtStat()}
       </div>
-      <div class="hscroll">${wallets}</div>
     </section>
 
     <section class="section">
@@ -482,6 +477,61 @@ function viewBudget() {
     <div class="section"><div class="section-head"><h2>Theo danh mục</h2><span class="muted" style="font-size:12px">Chạm để xem chi tiết</span></div>
       <div class="card list">${rows}</div></div>
     <p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>`;
+}
+
+// Cân đối: tiền đang có để chi trừ phần ngân sách tháng này chưa tiêu. Âm = không đủ tiền cho ngân sách.
+function balanceInfo() {
+  const spent = spentByParent(TODAY.slice(0, 7));
+  const items = EXP_PARENTS().map((p) => ({ p, limit: budgetOf(p.id), spent: spent[p.id] || 0, left: Math.max(0, budgetOf(p.id) - (spent[p.id] || 0)) }));
+  const have = spendable(), need = items.reduce((x, i) => x + i.left, 0);
+  return { have, need, items: items.filter((i) => i.left > 0).sort((a, b) => b.left - a.left), net: Math.round(have - need) };
+}
+// Giảm đều: chia phần thiếu theo tỉ lệ phần ngân sách còn lại của từng danh mục
+function evenCut(deficit) {
+  const { items, need } = balanceInfo();
+  if (!need) return [];
+  let rest = Math.min(deficit, need);
+  const cuts = items.map((i) => ({ ...i, cut: Math.min(i.left, Math.ceil((deficit * i.left / need) / 1000) * 1000) }));
+  let sum = cuts.reduce((x, c) => x + c.cut, 0);
+  for (const c of cuts) { if (sum <= rest) break; const d = Math.min(c.cut, sum - rest); c.cut -= d; sum -= d; }
+  return cuts.filter((c) => c.cut > 0);
+}
+function sheetBalance() {
+  const b = balanceInfo(), m = TODAY.slice(0, 7);
+  const line = (l, v, cls = '') => `<div><span>${l}</span><span class="num ${cls}">${v}</span></div>`;
+  const head = `<div class="card list kv">
+      ${line('Có thể chi', vnd(b.have))}
+      ${line('− Ngân sách còn phải chi', vnd(b.need))}
+      ${line('<b>= Cân đối</b>', `<b>${b.net < 0 ? '−' : b.net > 0 ? '+' : ''}${vnd(Math.abs(b.net))}</b>`, b.net < 0 ? 'exp' : 'inc')}
+    </div>
+    ${b.items.length ? `<p class="muted" style="font-size:12.5px;margin:6px 2px 0">${b.items.map((i) => `${i.p.icon} ${esc(i.p.name)} ${short(i.left)}`).join(' · ')}</p>` : ''}`;
+  const goals = GOALS.map((g) => ({ g, saved: goalSaved(g) }));
+  let body;
+  if (b.net > 0) {
+    const rows = goals.map(({ g, saved }) => `<button class="row" data-act="bal-goal" data-id="${g.id}" data-mode="in"><span class="ico">${g.icon}</span><span class="row-main"><div class="row-title">${esc(g.name)}</div><div class="row-sub">${short(saved)} / ${short(g.target)}${g.target > saved ? ` · còn thiếu ${short(g.target - saved)}` : ' · đã đạt'}</div></span><span class="tag ok">Góp</span></button>`).join('');
+    const sw = SAVING_WALLETS().map((w) => `<button class="row" data-act="bal-wallet" data-id="${w.id}" data-mode="in"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${esc(w.name)}</div><div class="row-sub">Chuyển vào ví tiết kiệm, chưa gán mục tiêu</div></span><span class="tag ok">Chuyển</span></button>`).join('');
+    body = `<div class="section-head" style="margin-top:16px"><h2>Để dành phần dư</h2></div>
+      <div class="card list">${rows}${sw || '<div class="row"><span class="row-main"><div class="row-sub">Chưa có ví tiết kiệm</div></span></div>'}</div>
+      <p class="note-box">Mặc định chuyển đúng ${vnd(b.net)}, bạn sửa được số tiền trước khi lưu. Tổng tài sản không đổi.</p>`;
+  } else if (b.net < 0) {
+    const def = -b.net;
+    const rows = goals.filter((x) => x.saved > 0).map(({ g, saved }) => `<button class="row" data-act="bal-goal" data-id="${g.id}" data-mode="out"><span class="ico">${g.icon}</span><span class="row-main"><div class="row-title">${esc(g.name)}</div><div class="row-sub">Đang có ${short(saved)}</div></span><span class="tag warn">Rút</span></button>`).join('');
+    const sw = SAVING_WALLETS().filter((w) => unallocated(w.id) > 0).map((w) => `<button class="row" data-act="bal-wallet" data-id="${w.id}" data-mode="out"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${esc(w.name)}</div><div class="row-sub">Chưa phân bổ ${short(unallocated(w.id))}</div></span><span class="tag warn">Rút</span></button>`).join('');
+    const cats = b.items.map((i) => `<button class="row" data-act="bal-cut" data-cat="${i.p.id}"><span class="ico">${i.p.icon}</span><span class="row-main"><div class="row-title">${esc(i.p.name)}</div><div class="row-sub">Còn ${short(i.left)} chưa tiêu / hạn mức ${short(i.limit)}</div></span><span class="tag warn">Giảm</span></button>`).join('');
+    const cuts = evenCut(def);
+    body = `<div class="alert-card" style="margin-top:14px"><b>Đang thiếu ${vnd(def)}</b><span>Tiền đang có không đủ cho phần ngân sách còn lại. Bù bằng một trong hai cách, hoặc kết hợp.</span></div>
+      <div class="section-head"><h2>1. Rút từ tiết kiệm</h2></div>
+      <div class="card list">${rows + sw || '<div class="row"><span class="row-main"><div class="row-sub">Không có khoản tiết kiệm nào để rút</div></span></div>'}</div>
+      <div class="section-head" style="margin-top:16px"><h2>2. Giảm ngân sách</h2></div>
+      <div class="card list">${cats || '<div class="row"><span class="row-main"><div class="row-sub">Không còn ngân sách nào để giảm</div></span></div>'}</div>
+      ${cuts.length ? `<div class="card list kv preview" style="margin-top:10px">${cuts.map((c) => `<div><span>${c.p.icon} ${esc(c.p.name)}</span><span class="num">${short(c.limit)} → <b>${short(c.limit - c.cut)}</b></span></div>`).join('')}</div>
+      <button class="btn ghost-btn" data-act="bal-even">Giảm đều cho đủ ${short(Math.min(def, b.need))}</button>` : ''}`;
+  } else {
+    body = `<p class="note-box" style="margin-top:12px">Vừa khít: tiền đang có đúng bằng phần ngân sách còn lại.</p>`;
+  }
+  return `
+    <div class="sheet-head"><h3>Cân đối ${monthLabel(m).toLowerCase()}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    ${head}${body}`;
 }
 
 // Vay nợ ròng: người khác còn nợ mình trừ mình còn nợ người khác
@@ -705,7 +755,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -1294,8 +1344,9 @@ function toast(msg) {
 const ACT = {
   pin: (d) => pressPin(d.k),
   go: (d) => { S.route = d.r; render(); window.scrollTo(0, 0); },
-  sub: (d) => { S.route = d.r; render(); window.scrollTo(0, 0); },
-  back: () => { S.route = 'more'; render(); },
+  // Nhớ tab đã mở trang con, để nút Quay lại về đúng chỗ (vd. Tổng quan → Mục tiêu → Tổng quan)
+  sub: (d) => { if (!SUBS[S.route]) S.backTo = S.route; S.route = d.r; render(); window.scrollTo(0, 0); },
+  back: () => { S.route = S.backTo || 'more'; render(); window.scrollTo(0, 0); },
   add: (d) => openAdd(d.type || 'expense'),
   'close-sheet': (d, el, e) => { if (e.target === el) closeSheet(); },
   'close-sheet-btn': () => closeSheet(),
@@ -1332,6 +1383,28 @@ const ACT = {
   filter: (d) => { S.filter = d.f; $('#txlist').innerHTML = txListHtml(); document.querySelectorAll('[data-act="filter"]').forEach((c) => c.classList.toggle('on', c.dataset.f === d.f)); },
   'debt-tab': (d) => { S.debtTab = d.t; render(); },
   'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat }),
+  balance: () => openSheet({ kind: 'balance' }),
+  'bal-goal': (d) => {
+    const g = goalOf(d.id), net = balanceInfo().net;
+    const src = [...SPEND_WALLETS()].filter((w) => w.currency === 'VND').sort((a, b) => balance(b.id) - balance(a.id))[0]?.id || defWallet('bank');
+    openSheet({ kind: 'goal', goal: g.id, mode: d.mode, src, value: d.mode === 'in' ? net : Math.min(-net, goalSaved(g)) });
+  },
+  'bal-wallet': (d) => {
+    const net = balanceInfo().net;
+    const spend = [...SPEND_WALLETS()].filter((w) => w.currency === 'VND').sort((a, b) => balance(b.id) - balance(a.id))[0]?.id || defWallet('bank');
+    if (d.mode === 'in') openAdd('transfer', { amount: net, wallet: spend, to: d.id, note: 'Để dành phần dư' });
+    else openAdd('transfer', { amount: Math.min(-net, unallocated(d.id)), wallet: d.id, to: spend, note: 'Bù thiếu từ tiết kiệm' });
+  },
+  'bal-cut': (d) => {
+    const net = balanceInfo().net, limit = budgetOf(d.cat), spent = spentByParent(TODAY.slice(0, 7))[d.cat] || 0;
+    openSheet({ kind: 'budget', cat: d.cat, value: Math.max(spent, limit + net), offset: null });
+  },
+  'bal-even': () => {
+    const cuts = evenCut(-balanceInfo().net);
+    cuts.forEach((c) => saveRow('Budgets', { cat: c.p.id, amount: c.limit - c.cut }));
+    render(); renderSheet(false);
+    toast(`Đã giảm ngân sách ${cuts.length} danh mục`);
+  },
   'budget-edit': (d) => {
     const p = CATEGORIES.find((c) => c.id === d.cat);
     openSheet({ kind: 'budget', cat: p.id, value: budgetOf(p.id), offset: null });
