@@ -330,11 +330,11 @@ function budgetRow(pid, spent, limit) {
   const st = budgetState(spent, limit);
   const tag = st.cls === 'over' ? `<span class="tag over">Vượt ${short(spent - limit)}</span>`
     : st.cls === 'warn' ? `<span class="tag warn">${Math.round(st.pct * 100)}%</span>` : '';
-  return `<button class="budget-row" data-act="budget-edit" data-cat="${pid}">
-    <div class="budget-top"><span class="ico">${p.icon}</span><span class="budget-name">${p.name}</span>${tag}</div>
+  return `<div class="budget-row" role="button" tabindex="0" data-act="budget-detail" data-cat="${pid}">
+    <div class="budget-top"><span class="ico">${p.icon}</span><span class="budget-name">${p.name}</span>${tag}<button class="edit-btn" data-act="budget-edit" data-cat="${pid}">Sửa</button></div>
     <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
     <div class="budget-meta num"><span>Đã chi ${vnd(spent)}</span><span>${limit - spent >= 0 ? 'Còn ' + vnd(limit - spent) : 'Hạn mức ' + vnd(limit)}</span></div>
-  </button>`;
+  </div>`;
 }
 
 // ---------- Views ----------
@@ -467,7 +467,7 @@ function viewBudget() {
     <div class="alert-card">
       <b>${over.length} danh mục đang vượt ngân sách</b>
       <span>${over.map((p) => `${p.icon} ${p.name} (+${short((spent[p.id] || 0) - budgetOf(p.id))})`).join(' · ')}</span>
-      <span class="alert-hint">Chạm vào danh mục để tăng hạn mức, có thể lấy bù từ danh mục còn dư.</span>
+      <span class="alert-hint">Bấm "Sửa" ở danh mục để tăng hạn mức, có thể lấy bù từ danh mục còn dư.</span>
     </div>` : '';
   return `
     ${alert}
@@ -479,7 +479,7 @@ function viewBudget() {
       <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
       <div class="budget-meta num"><span>${Math.round(st.pct * 100)}% đã dùng</span><span>${total - used >= 0 ? `≈ ${short((total - used) / daysLeft)}/ngày` : 'Đã vượt tổng'}</span></div>
     </div>
-    <div class="section"><div class="section-head"><h2>Theo danh mục</h2><span class="muted" style="font-size:12px">Chạm để chỉnh</span></div>
+    <div class="section"><div class="section-head"><h2>Theo danh mục</h2><span class="muted" style="font-size:12px">Chạm để xem chi tiết</span></div>
       <div class="card list">${rows}</div></div>
     <p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>`;
 }
@@ -705,7 +705,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -875,6 +875,28 @@ function sheetAmount() {
     <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="numeric" placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
     <button class="btn" data-act="amt-save">${s.cta || 'Lưu'}</button>
 `;
+}
+
+// --- Chi tiết một danh mục: tiền đã chi trong tháng đến từ đâu ---
+function sheetCatDetail() {
+  const s = S.sheet, p = CATEGORIES.find((c) => c.id === s.cat), m = TODAY.slice(0, 7);
+  const items = inMonth(m).filter((t) => t.type === 'expense' && parentId(t.cat) === p.id)
+    .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const spent = items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0), limit = budgetOf(p.id);
+  const byChild = {};
+  for (const t of items) { const n = cat(t.cat).child?.name || 'Chung'; byChild[n] = (byChild[n] || 0) + toVND(t.amount, t.wallet); }
+  const parts = Object.entries(byChild).sort((a, b) => b[1] - a[1]);
+  const split = parts.length > 1 ? `<div class="card list">${parts.map(([n, v]) => `<div class="row"><span class="row-main"><div class="row-title">${esc(n)}</div></span><span class="row-end num">${vnd(v)}</span></div>`).join('')}</div>` : '';
+  const groups = {};
+  for (const t of items) (groups[t.date] ||= []).push(t);
+  const list = items.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
+      <div class="card list">${g.map(txRow).join('')}</div>`).join('') : `<div class="empty"><div>🧾</div>Chưa có khoản chi nào trong tháng</div>`;
+  return `
+    <div class="sheet-head"><h3>${p.icon} ${esc(p.name)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    <p class="muted num" style="margin:0 0 12px;font-size:13.5px">${monthLabel(m)} · đã chi ${vnd(spent)} / ${vnd(limit)} · ${items.length} giao dịch</p>
+    ${split}
+    ${list}
+    <button class="btn" style="margin-top:14px" data-act="budget-edit" data-cat="${p.id}">Sửa ngân sách</button>`;
 }
 
 // --- Goal: góp thêm / rút ra ---
@@ -1309,6 +1331,7 @@ const ACT = {
   month: (d) => { S.month = shiftMonth(S.month, Number(d.dir)); render(); },
   filter: (d) => { S.filter = d.f; $('#txlist').innerHTML = txListHtml(); document.querySelectorAll('[data-act="filter"]').forEach((c) => c.classList.toggle('on', c.dataset.f === d.f)); },
   'debt-tab': (d) => { S.debtTab = d.t; render(); },
+  'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat }),
   'budget-edit': (d) => {
     const p = CATEGORIES.find((c) => c.id === d.cat);
     openSheet({ kind: 'budget', cat: p.id, value: budgetOf(p.id), offset: null });
