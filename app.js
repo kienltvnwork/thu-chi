@@ -283,6 +283,22 @@ function renderTop() {
   badge.hidden = !over;
   badge.textContent = over;
   badge.parentElement.setAttribute('aria-label', over ? `Ngân sách, ${over} danh mục vượt` : 'Ngân sách');
+  setIconBadge(over);
+}
+
+// ---------- Chấm đỏ trên icon app (màn hình chính) ----------
+// iPhone chỉ hiện khi app đã thêm ra màn hình chính (iOS 16.4+) và được cho phép thông báo.
+// Số được đặt mỗi khi mở app; đóng app thì giữ nguyên tới lần mở sau.
+let lastIconBadge = null;
+const iconBadgeSupported = () => 'setAppBadge' in navigator;
+function iconBadgeState() {
+  if (!iconBadgeSupported() || !('Notification' in window)) return 'unsupported';
+  return Notification.permission; // granted | denied | default
+}
+function setIconBadge(n) {
+  if (!iconBadgeSupported() || n === lastIconBadge) return;
+  lastIconBadge = n;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => { lastIconBadge = null; });
 }
 
 // ---------- Shared pieces ----------
@@ -620,6 +636,18 @@ function viewCategories() {
     </div>`;
 }
 
+function iconBadgeRow() {
+  const st = iconBadgeState();
+  const sub = {
+    unsupported: 'Cần mở app từ icon trên màn hình chính (iPhone iOS 16.4 trở lên)',
+    granted: 'Hiện số danh mục đang vượt ngân sách, cập nhật mỗi lần mở app',
+    denied: 'Đã bị chặn. Bật lại: Cài đặt iPhone → Thông báo → MidKCoin',
+    default: 'Hiện số danh mục đang vượt ngân sách. Chạm để cho phép',
+  }[st];
+  const end = st === 'granted' ? '<span class="tag ok">Đang bật</span>' : st === 'default' ? '<span class="chev">›</span>' : '<span class="tag warn">Chưa bật</span>';
+  return `<button class="row" data-act="badge-enable"><span class="row-main"><div class="row-title">Chấm đỏ trên icon app</div><div class="row-sub">${sub}</div></span>${end}</button>`;
+}
+
 function viewSettings() {
   const tg = (key, title, sub) => `<button class="row" data-act="setting" data-k="${key}"><span class="row-main"><div class="row-title">${title}</div><div class="row-sub">${sub}</div></span><span class="toggle ${setOn(key) ? 'on' : ''}"></span></button>`;
   const link = (act, title, sub, end = '<span class="chev">›</span>') => `<button class="row" data-act="${act}"><span class="row-main"><div class="row-title">${title}</div><div class="row-sub">${sub}</div></span>${end}</button>`;
@@ -631,6 +659,8 @@ function viewSettings() {
       ${link('lock', 'Khóa ngay', 'Tự khóa sau 5 phút không dùng')}
       ${link('forget', 'Đăng xuất khỏi máy này', 'Xóa dữ liệu lưu trên máy, dữ liệu trên Sheet vẫn còn')}
     </div>
+    <div class="section"><div class="section-head"><h2>Thông báo</h2></div>
+      <div class="card list">${iconBadgeRow()}</div></div>
     <div class="section"><div class="section-head"><h2>Email</h2></div>
       <div class="card list">
         ${link('email-edit', 'Địa chỉ nhận', esc(META.email) || 'Chưa có')}
@@ -1407,6 +1437,14 @@ const ACT = {
       META.email = v.email.trim(); persist();
     },
   }),
+  'badge-enable': async () => {
+    const st = iconBadgeState();
+    if (st !== 'default') return toast(st === 'granted' ? 'Đã bật rồi' : st === 'denied' ? 'Bật lại trong Cài đặt iPhone → Thông báo → MidKCoin' : 'Hãy mở app từ icon trên màn hình chính');
+    try { await Notification.requestPermission(); } catch (e) { /* bỏ qua */ }
+    lastIconBadge = null;
+    render();
+    toast(Notification.permission === 'granted' ? 'Đã bật chấm đỏ trên icon' : 'Chưa được cho phép');
+  },
   'email-test': async () => {
     if (!navigator.onLine) return toast('Cần có mạng');
     toast('Đang gửi…');
