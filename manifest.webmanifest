@@ -1,6 +1,6 @@
 {
-  "name": "Sổ Thu Chi",
-  "short_name": "Thu Chi",
+  "name": "MidKCoin",
+  "short_name": "MidKCoin",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

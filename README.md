@@ -1,4 +1,4 @@
-# Sổ Thu Chi
+# MidKCoin
 
 Web quản lý thu chi cá nhân: PWA trên GitHub Pages, dữ liệu trong Google Sheet, máy chủ là Google Apps Script, Claude đọc câu gõ nhanh và ảnh hóa đơn.
 

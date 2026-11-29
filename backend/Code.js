@@ -1,5 +1,5 @@
 /**
- * Sổ Thu Chi — Apps Script backend
+ * MidKCoin — Apps Script backend
  * - Google Sheet là cơ sở dữ liệu (mỗi bảng một tab)
  * - doPost là API JSON cho web trên GitHub Pages
  * - Claude API (key cất trong Script Properties) để hiểu câu gõ nhanh và đọc hóa đơn
@@ -138,7 +138,7 @@ function doPost(e) {
       case 'changePin': return json_(changePin_(body.oldPin, body.newPin));
       case 'setClaudeKey': PROPS.setProperty('CLAUDE_API_KEY', String(body.key || '').trim()); return json_({ ok: true });
       case 'setEmail': PROPS.setProperty('OWNER_EMAIL', String(body.email || '').trim()); return json_({ ok: true });
-      case 'testEmail': sendMail_('Thử email từ Sổ Thu Chi', '<p>Email cảnh báo và tổng kết sẽ gửi tới địa chỉ này.</p>'); return json_({ ok: true });
+      case 'testEmail': sendMail_('Thử email từ MidKCoin', '<p>Email cảnh báo và tổng kết sẽ gửi tới địa chỉ này.</p>'); return json_({ ok: true });
       default: return json_({ ok: false, error: 'Không rõ thao tác: ' + action });
     }
   } catch (err) {
@@ -412,7 +412,7 @@ const short_ = (n) => Math.abs(n) >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', ''
 function sendMail_(subject, html) {
   const to = PROPS.getProperty('OWNER_EMAIL') || Session.getEffectiveUser().getEmail();
   MailApp.sendEmail({
-    to, subject: '[Sổ Thu Chi] ' + subject, name: 'Sổ Thu Chi',
+    to, subject: '[MidKCoin] ' + subject, name: 'MidKCoin',
     htmlBody: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#111827;max-width:560px">${html}<p style="color:#9CA3AF;font-size:12px;margin-top:24px">Tắt/bật email trong Cài đặt của web.</p></div>`,
   });
 }

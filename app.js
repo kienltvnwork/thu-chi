@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
-   Sổ Thu Chi — giao diện (dữ liệu từ store.js, đồng bộ Google Sheet)
+   MidKCoin — giao diện (dữ liệu từ store.js, đồng bộ Google Sheet)
    ============================================================ */
 
 const S = {
@@ -179,7 +179,7 @@ function renderLock() {
     body = `<p class="lock-sub">${sub}</p>${keypadHtml()}
       ${a.mode === 'pin' ? '<button class="lock-hint link" data-act="forget">Quên PIN? Đăng nhập lại</button>' : ''}`;
   }
-  $('#lock').innerHTML = `<div class="lock-logo">₫</div><p class="lock-title">Sổ Thu Chi</p>${body}`;
+  $('#lock').innerHTML = `<img class="lock-logo" src="icons/icon-180.png" alt=""><p class="lock-title">MidK<span class="brand-coin">Coin</span></p>${body}`;
 }
 async function pressPin(k) {
   if (S.auth.busy) return;
