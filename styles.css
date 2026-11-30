@@ -23,6 +23,8 @@
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; }
+/* App: không phóng to khi chạm hai lần */
+html { touch-action: manipulation; }
 body {
   font-family: "Be Vietnam Pro", system-ui, -apple-system, sans-serif;
   background: var(--bg);
