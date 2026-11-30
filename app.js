@@ -85,6 +85,8 @@ const netWorth = () => WALLETS.reduce((s, w) => s + balance(w.id) * RATES[w.curr
 const isSaving = (wid) => walletOf(wid)?.kind === 'saving';
 const SPEND_WALLETS = () => WALLETS.filter((w) => w.kind !== 'saving');
 const SAVING_WALLETS = () => WALLETS.filter((w) => w.kind === 'saving');
+// Ví chi tiêu trước, ví tiết kiệm sau, mỗi nhóm theo thứ tự người dùng kéo
+const ORDERED_WALLETS = () => [...SPEND_WALLETS(), ...SAVING_WALLETS()];
 const spendable = () => SPEND_WALLETS().reduce((s, w) => s + balance(w.id) * RATES[w.currency], 0);
 const savedTotal = () => SAVING_WALLETS().reduce((s, w) => s + balance(w.id), 0);
 const goalOf = (id) => GOALS.find((g) => g.id === id);
@@ -564,13 +566,14 @@ function viewMore() {
 function walletRow(w) {
   const b = balance(w.id);
   return `<button class="row" data-act="wallet-edit" data-id="${w.id}"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${w.name}</div><div class="row-sub">${w.kind === 'saving' ? 'Ví tiết kiệm' : w.currency === 'VND' ? 'VNĐ' : `${w.currency} · 1 ${w.currency} = ${vnd(RATES[w.currency])}`}</div></span>
-    <span class="row-end num">${money(b, w.currency)}${w.currency !== 'VND' ? `<small>≈ ${vnd(b * RATES[w.currency])}</small>` : ''}</span></button>`;
+    <span class="row-end num">${money(b, w.currency)}${w.currency !== 'VND' ? `<small>≈ ${vnd(b * RATES[w.currency])}</small>` : ''}</span>${DRAG_ICON}</button>`;
 }
+const DRAG_ICON = '<span class="drag-h" aria-label="Kéo để đổi thứ tự"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span>';
 function viewWallets() {
   const savings = SAVING_WALLETS().map((w) => {
     const parts = GOALS.filter((g) => g.wallet === w.id).map((g) => `<div class="row sub-row"><span class="mini-ico">${g.icon}</span><span class="row-main">${esc(g.name)}</span><span class="num">${vnd(goalSaved(g))}</span></div>`).join('');
     const un = unallocated(w.id);
-    return walletRow(w) + parts + `<div class="row sub-row"><span class="mini-ico">◌</span><span class="row-main muted">Chưa phân bổ</span><span class="num muted">${vnd(un)}</span></div>`;
+    return `<div class="wgroup" data-id="${w.id}">` + walletRow(w) + parts + `<div class="row sub-row"><span class="mini-ico">◌</span><span class="row-main muted">Chưa phân bổ</span><span class="num muted">${vnd(un)}</span></div></div>`;
   }).join('');
   return `
     <div class="card pad"><div class="muted" style="font-size:13px">Tổng tài sản (quy đổi VNĐ)</div><b class="num" style="font-size:26px">${vnd(netWorth())}</b>
@@ -580,9 +583,10 @@ function viewWallets() {
       </div>
       <div class="note-box" style="padding:8px 0 0">1 USD = ${vnd(RATES.USD)}${RATE_UPDATED ? ' · cập nhật ' + RATE_UPDATED : ''} · chạm vào ví để sửa</div></div>
     <div class="section"><div class="section-head"><h2>Ví chi tiêu</h2></div>
-      <div class="card list">${SPEND_WALLETS().map(walletRow).join('')}</div></div>
+      <div class="card list wsort">${SPEND_WALLETS().map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}</div>`).join('')}</div>
+      <p class="hint-line">Giữ ☰ rồi kéo để đổi thứ tự. Ví trên cùng được chọn sẵn khi thêm giao dịch.</p></div>
     <div class="section"><div class="section-head"><h2>Ví tiết kiệm</h2><button class="link" data-act="sub" data-r="goals">Mục tiêu</button></div>
-      <div class="card list">${savings || '<div class="empty">Chưa có ví tiết kiệm</div>'}</div></div>
+      <div class="card list wsort">${savings || '<div class="empty">Chưa có ví tiết kiệm</div>'}</div></div>
     <div class="btn-row" style="margin-top:14px">
       <button class="btn secondary" data-act="wallet-new">+ Thêm ví</button>
       <button class="btn" data-act="add" data-type="transfer">⇄ Chuyển tiền</button>
@@ -773,7 +777,7 @@ function defWallet(kind) {
   return (pick || spend[0] || WALLETS[0] || {}).id;
 }
 function newForm(type = 'expense') {
-  return { type, amount: 0, cat: null, parent: null, wallet: defWallet(type === 'income' ? 'bank' : 'cash'), to: defWallet('cash'), goal: null, date: TODAY, note: '', editId: null, ai: null };
+  return { type, amount: 0, cat: null, parent: null, wallet: SPEND_WALLETS()[0]?.id || defWallet(type === 'income' ? 'bank' : 'cash'), to: defWallet('cash'), goal: null, date: TODAY, note: '', editId: null, ai: null };
 }
 function openAdd(type, preset) {
   S.form = { ...newForm(type), ...(preset || {}) };
@@ -805,7 +809,7 @@ function sheetAdd() {
   const cur = curOf(f.wallet);
   const parents = CATEGORIES.filter((c) => c.type === f.type);
   const selParent = f.parent ? CATEGORIES.find((c) => c.id === f.parent) : null;
-  const walletChips = (key) => WALLETS.map((w) => `<button class="chip accent ${f[key] === w.id ? 'on' : ''}" data-act="f-${key}" data-id="${w.id}">${w.icon} ${w.name}</button>`).join('');
+  const walletChips = (key) => ORDERED_WALLETS().map((w) => `<button class="chip accent ${f[key] === w.id ? 'on' : ''}" data-act="f-${key}" data-id="${w.id}">${w.icon} ${w.name}</button>`).join('');
   const ai = f.ai;
   const aiLine = !ai ? '<span>Gõ câu tự nhiên hoặc chụp hóa đơn, Claude sẽ điền giúp bạn.</span>'
     : ai.state === 'busy' ? `${ai.img ? `<img src="${ai.img}" alt="">` : ''}<span class="spinner"></span><span>${ai.text}</span>`
@@ -1020,7 +1024,7 @@ function sheetForm() {
     ${s.onDelete ? `<button class="btn danger" data-act="form-del">${s.confirmDel ? 'Chạm lần nữa để xóa' : s.deleteLabel || 'Xóa'}</button>` : ''}`;
 }
 const leafCats = (type) => CATEGORIES.filter((c) => c.type === type).flatMap((p) => p.children.length ? p.children.map((c) => ({ v: c.id, l: `${p.icon} ${esc(c.name)}` })) : [{ v: p.id, l: `${p.icon} ${esc(p.name)}` }]);
-const walletOpts = (filter = () => true) => () => WALLETS.filter(filter).map((w) => ({ v: w.id, l: `${w.icon} ${esc(w.name)}` }));
+const walletOpts = (filter = () => true) => () => ORDERED_WALLETS().filter(filter).map((w) => ({ v: w.id, l: `${w.icon} ${esc(w.name)}` }));
 
 function walletForm(w, preset = {}) {
   const cur = w ? balance(w.id) : 0;
@@ -1557,6 +1561,7 @@ const ACT = {
 const setOn = (k) => SETTINGS[k] !== 'false';
 
 document.addEventListener('click', (e) => {
+  if (e.target.closest('.drag-h')) { e.preventDefault(); return; }
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const fn = ACT[el.dataset.act];
@@ -1622,3 +1627,59 @@ document.addEventListener('visibilitychange', () => {
 loadCache();
 startAuth();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- Kéo thả đổi thứ tự ví (nút ☰) ----------
+document.addEventListener('pointerdown', (e) => {
+  const h = e.target.closest('.drag-h');
+  if (!h) return;
+  const item = h.closest('.wgroup'), list = item && item.closest('.wsort');
+  if (!list) return;
+  e.preventDefault();
+  const items = [...list.querySelectorAll(':scope > .wgroup')];
+  if (items.length < 2) return;
+  const from = items.indexOf(item), h0 = item.offsetHeight;
+  const tops = items.map((x) => x.getBoundingClientRect().top);
+  const startY = e.clientY;
+  let to = from;
+  item.classList.add('dragging');
+  list.classList.add('sorting');
+  try { h.setPointerCapture(e.pointerId); } catch (_) {}
+  const move = (ev) => {
+    const dy = ev.clientY - startY;
+    item.style.transform = `translateY(${dy}px) scale(1.02)`;
+    const mid = tops[from] + dy + h0 / 2;
+    to = from;
+    items.forEach((x, i) => {
+      if (i === from) return;
+      const c = tops[i] + x.offsetHeight / 2;
+      if (i < from && mid < c) to = Math.min(to, i);
+      if (i > from && mid > c) to = Math.max(to, i);
+    });
+    items.forEach((x, i) => {
+      if (i === from) return;
+      const shift = (i >= to && i < from) ? h0 : (i <= to && i > from) ? -h0 : 0;
+      x.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const end = () => {
+    h.removeEventListener('pointermove', move);
+    h.removeEventListener('pointerup', end);
+    h.removeEventListener('pointercancel', end);
+    items.forEach((x) => { x.style.transform = ''; });
+    item.classList.remove('dragging');
+    list.classList.remove('sorting');
+    if (to === from) return;
+    const ids = items.map((x) => x.dataset.id);
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    const group = new Set(ids);
+    const others = WALLETS.filter((w) => !group.has(w.id)).map((w) => w.id);
+    const isSpend = !isSaving(ids[0]);
+    const all = isSpend ? [...ids, ...others] : [...others, ...ids];
+    all.forEach((id, i) => { const w = walletOf(id); if (w && Number(w.order) !== i + 1) saveRow('Wallets', { ...w, order: i + 1 }); });
+    render();
+    toast('Đã lưu thứ tự ví');
+  };
+  h.addEventListener('pointermove', move);
+  h.addEventListener('pointerup', end);
+  h.addEventListener('pointercancel', end);
+});
