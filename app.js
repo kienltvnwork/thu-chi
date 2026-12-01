@@ -74,6 +74,7 @@ function balance(wid) {
   for (const t of TX) {
     if (t.type === 'income' && t.wallet === wid) b += t.amount;
     if (t.type === 'expense' && t.wallet === wid) b -= t.amount;
+    if (t.type === 'debt' && t.wallet === wid) b += (t.goalDir === 'in' ? 1 : -1) * t.amount; // vay/cho vay: chỉ đổi số dư, không tính Thu/Chi
     if (t.type === 'transfer') {
       if (t.wallet === wid) b -= t.amount;
       if (t.to === wid) b += toVND(t.amount, t.wallet) / RATES[w.currency];
@@ -315,6 +316,10 @@ function txRow(t) {
     title = t.note || (g ? `${t.goalDir === 'in' ? 'Góp' : 'Rút'}: ${g.name}` : 'Chuyển tiền');
     sub = t.wallet === t.to ? `Phân bổ trong ${w.name}` : `${w.name} → ${walletOf(t.to).name}`;
     amt = money(t.amount, w.currency); cls = 'muted';
+  } else if (t.type === 'debt') {
+    icon = '🤝'; title = t.note || 'Vay nợ';
+    sub = `Vay nợ · ${w.name}`;
+    amt = (t.goalDir === 'in' ? '+' : '−') + money(t.amount, w.currency); cls = t.goalDir === 'in' ? 'inc' : '';
   } else {
     const c = cat(t.cat);
     icon = c.icon; title = t.note || c.name;
@@ -900,6 +905,19 @@ function sheetTx() {
   const w = walletOf(t.wallet);
   const c = cat(t.cat);
   const isT = t.type === 'transfer';
+  if (t.type === 'debt') return `
+    <div class="sheet-head"><h3>Chi tiết</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    <div class="detail-amt"><div class="ico">🤝</div>
+      <b class="num ${t.goalDir === 'in' ? 'inc' : 'exp'}">${t.goalDir === 'in' ? '+' : '−'}${money(t.amount, w.currency)}</b></div>
+    <div class="card list kv">
+      <div><span>Loại</span><span>Vay nợ · ${t.goalDir === 'in' ? 'tiền vào ví' : 'tiền ra khỏi ví'}</span></div>
+      <div><span>Ví</span><span>${w.icon} ${w.name}</span></div>
+      <div><span>Ngày</span><span>${dayLabel(t.date)}</span></div>
+      <div><span>Ghi chú</span><span>${esc(t.note) || '—'}</span></div>
+      <div><span>Trạng thái</span><span>${isPending(t.id) ? '<span class="tag warn">Chờ đồng bộ</span>' : '<span class="tag ok">Đã lưu vào Sheet</span>'}</span></div>
+    </div>
+    <p class="note-box">Không tính vào Thu/Chi tháng. Xóa giao dịch này chỉ hoàn lại số dư ví; số đã trả của khoản nợ sửa trong Vay & nợ.</p>
+    <button class="btn danger" style="margin-top:12px" data-act="tx-del" data-id="${t.id}">${S.sheet.confirmDel ? 'Chạm lần nữa để xóa' : 'Xóa'}</button>`;
   return `
     <div class="sheet-head"><h3>Chi tiết</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     <div class="detail-amt"><div class="ico">${goalOf(t.goal)?.icon || (isT ? '⇄' : c.icon)}</div>
@@ -1114,22 +1132,31 @@ function recForm(r) {
     onDelete: r ? () => { removeRow('Recurring', r.id); } : null,
   });
 }
+// Ví dùng cho vay nợ: ví VNĐ theo thứ tự đã xếp, thêm lựa chọn không ghi vào ví
+const debtWalletOpts = () => [...ORDERED_WALLETS().filter((w) => w.currency === 'VND').map((w) => ({ v: w.id, l: `${w.icon} ${esc(w.name)} · ${short(balance(w.id))}` })), { v: 'none', l: '◌ Không ghi vào ví' }];
+const debtDefWallet = () => (SPEND_WALLETS().find((w) => w.currency === 'VND') || {}).id || 'none';
+function debtTx(debtId, dir, amount, wallet, note) {
+  saveRow('Transactions', { id: uid(), date: TODAY, type: 'debt', amount, wallet, to: '', cat: '', goal: 'debt:' + debtId, goalDir: dir, note });
+}
 function debtForm(d) {
   openForm({
     title: d ? `Sửa: ${d.person}` : 'Khoản vay / nợ mới',
-    values: d ? { ...d } : { kind: S.debtTab, paid: 0 },
+    values: d ? { ...d } : { kind: S.debtTab, paid: 0, wallet: debtDefWallet() },
     fields: [
       { key: 'kind', label: 'Loại', type: 'chips', options: () => [{ v: 'lend', l: '🤝 Mình cho vay' }, { v: 'borrow', l: '🧾 Mình đi vay' }] },
       { key: 'person', label: 'Người', ph: 'Tên người' },
       { key: 'amount', label: 'Số tiền', type: 'money' },
       { key: 'paid', label: 'Đã trả', type: 'money', zero: true, show: () => !!d },
+      { key: 'wallet', label: 'Tiền đi từ ví / về ví nào?', type: 'chips', options: debtWalletOpts, show: () => !d },
       { key: 'due', label: 'Hạn trả (không bắt buộc)', type: 'date' },
       { key: 'note', label: 'Ghi chú', ph: 'Ví dụ: mượn sửa xe' },
     ],
     onSave: (v) => {
       if (!v.person?.trim()) return 'Nhập tên người';
       if (!(v.amount > 0)) return 'Nhập số tiền';
-      saveRow('Debts', { id: d ? d.id : uid().slice(0, 8), kind: v.kind, person: v.person.trim(), amount: v.amount, paid: Math.min(v.amount, v.paid || 0), due: v.due || '', note: (v.note || '').trim() });
+      const id = d ? d.id : uid().slice(0, 8), person = v.person.trim();
+      saveRow('Debts', { id, kind: v.kind, person, amount: v.amount, paid: Math.min(v.amount, v.paid || 0), due: v.due || '', note: (v.note || '').trim() });
+      if (!d && v.wallet && v.wallet !== 'none') debtTx(id, v.kind === 'lend' ? 'out' : 'in', v.amount, v.wallet, v.kind === 'lend' ? `Cho ${person} vay` : `Vay ${person}`);
       S.debtTab = v.kind;
     },
     onDelete: d ? () => { removeRow('Debts', d.id); } : null,
@@ -1438,8 +1465,26 @@ const ACT = {
   },
   'debt-pay': (d) => {
     const x = DEBTS.find((y) => y.id === d.id);
-    openSheet({ kind: 'amount', title: x.kind === 'lend' ? `${x.person} trả tiền` : `Trả ${x.person}`, sub: `Còn ${vnd(x.amount - x.paid)}`, value: x.amount - x.paid, cta: 'Ghi nhận',
-      onSave: (v) => { saveRow('Debts', { ...x, paid: Math.min(x.amount, x.paid + v) }); const y = DEBTS.find((z) => z.id === x.id); toast(y.paid >= y.amount ? 'Đã tất toán khoản này' : 'Đã ghi nhận'); } });
+    const left = x.amount - x.paid, lend = x.kind === 'lend';
+    openForm({
+      title: lend ? `${x.person} trả tiền` : `Trả ${x.person}`,
+      intro: `Còn ${vnd(left)}. ${lend ? 'Chọn ví nhận tiền' : 'Chọn ví trả tiền'}, số dư ví sẽ ${lend ? 'cộng' : 'trừ'} theo. Không tính vào Thu/Chi tháng.`,
+      values: { amount: left, wallet: debtDefWallet() },
+      fields: [
+        { key: 'amount', label: 'Số tiền', type: 'money' },
+        { key: 'wallet', label: lend ? 'Nhận vào ví' : 'Trả từ ví', type: 'chips', options: debtWalletOpts },
+      ],
+      cta: lend ? 'Xác nhận đã nhận' : 'Xác nhận đã trả',
+      onSave: (v) => {
+        if (!(v.amount > 0)) return 'Nhập số tiền';
+        const amt = Math.min(v.amount, left);
+        if (!lend && v.wallet !== 'none' && amt > balance(v.wallet)) return `${walletOf(v.wallet).name} chỉ còn ${vnd(balance(v.wallet))}`;
+        saveRow('Debts', { ...x, paid: x.paid + amt });
+        if (v.wallet && v.wallet !== 'none') debtTx(x.id, lend ? 'in' : 'out', amt, v.wallet, lend ? `${x.person} trả nợ` : `Trả nợ ${x.person}`);
+        const y = DEBTS.find((z) => z.id === x.id);
+        toast((y.paid >= y.amount ? 'Đã tất toán' : 'Đã ghi nhận') + (v.wallet !== 'none' ? ` · ${lend ? '+' : '−'}${short(amt)} ${walletOf(v.wallet).name}` : ''));
+      },
+    });
   },
   'amt-save': () => {
     const v = S.sheet.value;
@@ -1626,7 +1671,20 @@ document.addEventListener('visibilitychange', () => {
 
 loadCache();
 startAuth();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Tự cập nhật: mỗi lần quay lại app thì hỏi bản mới; có bản mới thì tải lại trang (trừ khi đang mở bảng nhập)
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const hadSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloading = false;
+  const reloadNow = () => { if (reloading) return; reloading = true; location.reload(); };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadSW) return;
+    if (!S.sheet) reloadNow();
+    else document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') reloadNow(); });
+  });
+}
 
 // ---------- Kéo thả đổi thứ tự ví (nút ☰) ----------
 document.addEventListener('pointerdown', (e) => {

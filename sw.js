@@ -1,5 +1,5 @@
 // Service worker: lưu sẵn giao diện để mở được khi mất mạng. Dữ liệu tiền không đi qua đây.
-const VERSION = 'stc-v10';
+const VERSION = 'stc-v11';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {
@@ -14,7 +14,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin === location.origin) {
     // Mạng trước, lỗi mạng thì dùng bản đã lưu (luôn lấy được bản mới khi có mạng)
-    e.respondWith(fetch(req).then((res) => {
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then((res) => {
       const copy = res.clone();
       caches.open(VERSION).then((c) => c.put(req, copy));
       return res;
