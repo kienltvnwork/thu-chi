@@ -39,12 +39,34 @@ function norm(row) {
   return o;
 }
 
+// Icon gợi ý cho mục con chưa đặt icon (theo tên). Icon người dùng tự đặt luôn được ưu tiên.
+const ICON_HINTS = [
+  [/cafe|cà phê|coffee|trà sữa|trà/, '☕'], [/ăn ngoài|nhà hàng|quán/, '🍽️'], [/chợ|siêu thị/, '🛒'],
+  [/ăn vặt|bánh|snack/, '🍪'], [/bia|rượu|nhậu/, '🍺'],
+  [/xăng|dầu/, '⛽'], [/grab|taxi|be |xe ôm/, '🚕'], [/gửi xe|đỗ xe|parking/, '🅿️'], [/bảo dưỡng|sửa xe|rửa xe/, '🔧'],
+  [/vé|máy bay|tàu|xe khách/, '🎫'],
+  [/điện thoại|sim|cước/, '📶'], [/tiền nhà|thuê nhà|nhà trọ/, '🔑'], [/điện/, '💡'], [/nước/, '🚰'], [/internet|wifi|mạng/, '🌐'],
+  [/gas/, '🔥'],
+  [/quần áo|thời trang|giày/, '👕'], [/gia dụng|đồ nhà/, '🧺'], [/công nghệ|điện tử|máy tính/, '🎧'],
+  [/mỹ phẩm|làm đẹp|tóc/, '💄'], [/sách/, '📚'],
+  [/phim|sự kiện|concert/, '🎟️'], [/đăng ký|dịch vụ|subscription|netflix|spotify/, '🔁'], [/du lịch/, '✈️'],
+  [/game/, '🎮'],
+  [/thuốc|khám|bệnh|bác sĩ/, '🩺'], [/thể thao|gym|tập/, '🏋️'], [/bảo hiểm/, '🛡️'],
+  [/cưới/, '💍'], [/sinh nhật|quà/, '🎂'], [/ma chay|viếng/, '🕯️'], [/từ thiện/, '🤲'],
+  [/học|khóa|course/, '🎓'], [/ con |em bé|bỉm/, '🍼'], [/thú cưng|chó|mèo/, '🐾'], [/bố mẹ|gia đình/, '👪'],
+];
+function guessIcon(name) {
+  const n = ' ' + String(name || '').toLowerCase() + ' ';
+  const hit = ICON_HINTS.find(([re]) => re.test(n));
+  return hit ? hit[1] : '';
+}
+
 function buildCats() {
   const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
   const parents = CAT_ROWS.filter((c) => !c.parent).sort(byOrder);
   CATEGORIES.splice(0, CATEGORIES.length, ...parents.map((p) => ({
     id: p.id, name: p.name, icon: p.icon || '📦', type: p.type, order: p.order,
-    children: CAT_ROWS.filter((c) => c.parent === p.id).sort(byOrder).map((c) => ({ id: c.id, name: c.name, icon: c.icon || '', order: c.order })),
+    children: CAT_ROWS.filter((c) => c.parent === p.id).sort(byOrder).map((c) => ({ id: c.id, name: c.name, icon: c.icon || guessIcon(c.name), order: c.order })),
   })));
 }
 

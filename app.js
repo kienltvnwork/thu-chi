@@ -1170,10 +1170,10 @@ function catForm(c, parentIdArg, typeArg) {
   openForm({
     title: row ? 'Sửa danh mục' : isParent ? 'Danh mục mới' : `Mục con của ${pRow?.name}`,
     values: row ? { name: row.name, icon: row.icon } : { icon: isParent ? '📦' : '' },
-    intro: !isParent ? `Biểu tượng để trống thì dùng ${pRow?.icon || ''} của ${esc(pRow?.name || '')}.` : '',
+    intro: !isParent ? `Biểu tượng để trống thì app tự chọn theo tên (hoặc dùng ${pRow?.icon || ''} của ${esc(pRow?.name || '')}).` : '',
     fields: [
       { key: 'name', label: 'Tên' },
-      { key: 'icon', label: 'Biểu tượng (emoji)', max: 4, ph: isParent ? '' : pRow?.icon },
+      { key: 'icon', label: 'Biểu tượng (emoji)', max: 4, ph: isParent ? '' : (guessIcon(row?.name) || pRow?.icon) },
     ],
     onSave: (v) => {
       if (!v.name?.trim()) return 'Nhập tên';
