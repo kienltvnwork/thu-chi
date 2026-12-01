@@ -182,15 +182,28 @@ function renderLock() {
     body = `<p class="lock-sub">${sub}</p>${keypadHtml()}
       ${a.mode === 'pin' ? '<button class="lock-hint link" data-act="forget">Quên PIN? Đăng nhập lại</button>' : ''}`;
   }
-  $('#lock').innerHTML = `<img class="lock-logo" src="icons/icon-180.png" alt=""><p class="lock-title">MidK<span class="brand-coin">Coin</span></p>${body}`;
+  // Logo và tên giữ nguyên, chỉ thay phần dưới để logo không nháy khi bấm PIN.
+  const lock = $('#lock');
+  if (!$('#lock-body')) lock.innerHTML = `<img class="lock-logo" src="icons/icon-180.png" alt=""><p class="lock-title">MidK<span class="brand-coin">Coin</span></p><div id="lock-body" style="display:contents"></div>`;
+  $('#lock-body').innerHTML = body;
+}
+// Bấm số: chỉ cập nhật chấm PIN (và nút "Mở" nếu cần), không vẽ lại cả bàn phím.
+function updatePinUI() {
+  const dots = $('#dots'), slot = $('#lock .keypad > :nth-child(10)');
+  if (!dots || !slot || S.auth.err || S.auth.busy) return renderLock();
+  const len = LS.get('pinLen', 0);
+  const n = Math.max(4, len || S.pin.length);
+  dots.classList.remove('shake');
+  dots.innerHTML = Array.from({ length: n }, (_, i) => `<span class="${i < S.pin.length ? 'on' : ''}"></span>`).join('');
+  const wantOk = !len && S.pin.length >= 4;
+  if (wantOk !== slot.classList.contains('ok-key')) renderLock();
 }
 async function pressPin(k) {
   if (S.auth.busy) return;
   const len = LS.get('pinLen', 0);
   if (k === '⌫') S.pin = S.pin.slice(0, -1);
   else if (k !== 'ok' && S.pin.length < 6) S.pin += k;
-  S.auth.err = '';
-  renderLock();
+  if (S.auth.err) { S.auth.err = ''; renderLock(); } else updatePinUI();
   if (!(k === 'ok' || (len && S.pin.length === len))) return;
   const pin = S.pin;
   if (S.auth.mode === 'pin') {
