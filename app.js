@@ -46,7 +46,7 @@ function cat(id) {
   for (const p of CATEGORIES) {
     if (p.id === id) return { parent: p, child: null, name: p.name, icon: p.icon };
     const c = p.children.find((x) => x.id === id);
-    if (c) return { parent: p, child: c, name: c.name, icon: p.icon };
+    if (c) return { parent: p, child: c, name: c.name, icon: c.icon || p.icon };
   }
   return { parent: null, child: null, name: 'Chưa phân loại', icon: '❔' };
 }
@@ -685,7 +685,7 @@ function viewGoals() {
 function viewCategories() {
   const block = (type) => CATEGORIES.filter((c) => c.type === type).map((c) => `
     <div class="cat-block"><button class="cat-block-top" data-act="cat-edit" data-id="${c.id}"><span class="ico" style="width:34px;height:34px;flex-basis:34px;font-size:16px">${c.icon}</span>${esc(c.name)}</button>
-      <div class="chips">${c.children.map((x) => `<button class="chip" data-act="cat-edit" data-id="${x.id}">${esc(x.name)}</button>`).join('')}<button class="chip" data-act="cat-new" data-parent="${c.id}" style="color:var(--accent)">+ Mục con</button></div></div>`).join('');
+      <div class="chips">${c.children.map((x) => `<button class="chip" data-act="cat-edit" data-id="${x.id}">${x.icon ? x.icon + ' ' : ''}${esc(x.name)}</button>`).join('')}<button class="chip" data-act="cat-new" data-parent="${c.id}" style="color:var(--accent)">+ Mục con</button></div></div>`).join('');
   return `
     <div class="section-head" style="margin-top:4px"><h2>Khoản chi</h2><span class="muted" style="font-size:12px">Chạm để sửa</span></div><div class="card list">${block('expense')}</div>
     <div class="section"><div class="section-head"><h2>Khoản thu</h2></div><div class="card list">${block('income')}</div></div>
@@ -764,7 +764,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -849,7 +849,7 @@ function sheetAdd() {
     ` : `
       <div class="field-label">Danh mục</div>
       <div class="cat-grid">${parents.map((p) => `<button class="cat-btn ${f.parent === p.id ? 'on' : ''}" data-act="f-parent" data-id="${p.id}"><span>${p.icon}</span><span>${p.name}</span></button>`).join('')}</div>
-      ${selParent && selParent.children.length ? `<div class="chips sub-chips">${selParent.children.map((c) => `<button class="chip accent ${f.cat === c.id ? 'on' : ''}" data-act="f-cat" data-id="${c.id}">${c.name}</button>`).join('')}</div>` : ''}
+      ${selParent && selParent.children.length ? `<div class="chips sub-chips">${selParent.children.map((c) => `<button class="chip accent ${f.cat === c.id ? 'on' : ''}" data-act="f-cat" data-id="${c.id}">${c.icon ? c.icon + ' ' : ''}${c.name}</button>`).join('')}</div>` : ''}
       <div class="field-label">Ví</div><div class="chips wallet-chips">${walletChips('wallet')}</div>
       ${f.goal && f.type === 'expense' ? `<p class="note-box">Trừ vào mục tiêu ${goalOf(f.goal).icon} ${esc(goalOf(f.goal).name)}</p>` : ''}
     `}
@@ -1041,7 +1041,7 @@ function sheetForm() {
     <button class="btn" data-act="form-save" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Đang lưu…' : s.cta || 'Lưu'}</button>
     ${s.onDelete ? `<button class="btn danger" data-act="form-del">${s.confirmDel ? 'Chạm lần nữa để xóa' : s.deleteLabel || 'Xóa'}</button>` : ''}`;
 }
-const leafCats = (type) => CATEGORIES.filter((c) => c.type === type).flatMap((p) => p.children.length ? p.children.map((c) => ({ v: c.id, l: `${p.icon} ${esc(c.name)}` })) : [{ v: p.id, l: `${p.icon} ${esc(p.name)}` }]);
+const leafCats = (type) => CATEGORIES.filter((c) => c.type === type).flatMap((p) => p.children.length ? p.children.map((c) => ({ v: c.id, l: `${c.icon || p.icon} ${esc(c.name)}` })) : [{ v: p.id, l: `${p.icon} ${esc(p.name)}` }]);
 const walletOpts = (filter = () => true) => () => ORDERED_WALLETS().filter(filter).map((w) => ({ v: w.id, l: `${w.icon} ${esc(w.name)}` }));
 
 function walletForm(w, preset = {}) {
@@ -1169,24 +1169,54 @@ function catForm(c, parentIdArg, typeArg) {
   const pRow = parent ? CAT_ROWS.find((x) => x.id === parent) : null;
   openForm({
     title: row ? 'Sửa danh mục' : isParent ? 'Danh mục mới' : `Mục con của ${pRow?.name}`,
-    values: row ? { name: row.name, icon: row.icon } : { icon: '📦' },
+    values: row ? { name: row.name, icon: row.icon } : { icon: isParent ? '📦' : '' },
+    intro: !isParent ? `Biểu tượng để trống thì dùng ${pRow?.icon || ''} của ${esc(pRow?.name || '')}.` : '',
     fields: [
       { key: 'name', label: 'Tên' },
-      { key: 'icon', label: 'Biểu tượng (emoji)', max: 4, show: () => isParent },
+      { key: 'icon', label: 'Biểu tượng (emoji)', max: 4, ph: isParent ? '' : pRow?.icon },
     ],
     onSave: (v) => {
       if (!v.name?.trim()) return 'Nhập tên';
-      if (row) { saveRow('Categories', { ...row, name: v.name.trim(), icon: isParent ? v.icon || '📦' : '' }); return; }
+      const icon = (v.icon || '').trim() || (isParent ? '📦' : '');
+      if (row) { saveRow('Categories', { ...row, name: v.name.trim(), icon }); return; }
       const type = isParent ? typeArg : pRow.type;
       const siblings = CAT_ROWS.filter((x) => x.parent === parent);
-      saveRow('Categories', { id: uid().slice(0, 8), parent, name: v.name.trim(), icon: isParent ? v.icon || '📦' : '', type, order: siblings.length + 1 });
+      saveRow('Categories', { id: uid().slice(0, 8), parent, name: v.name.trim(), icon, type, order: siblings.length + 1 });
     },
     onDelete: row ? () => {
-      if (TX.some((t) => t.cat === row.id) || RECURRING.some((r) => r.cat === row.id)) return 'Danh mục đang có giao dịch, không xóa được';
       if (CAT_ROWS.some((x) => x.parent === row.id)) return 'Xóa các mục con trước';
+      if (TX.some((t) => t.cat === row.id) || RECURRING.some((r) => r.cat === row.id)) return { next: () => openSheet({ kind: 'catMove', id: row.id, target: null, newName: '', newIcon: '' }) };
       removeRow('Categories', row.id);
     } : null,
   });
+}
+
+// --- Xóa danh mục đang có giao dịch: chuyển giao dịch sang mục khác (hoặc mục con mới) rồi xóa ---
+function sheetCatMove() {
+  const s = S.sheet, row = CAT_ROWS.find((x) => x.id === s.id);
+  if (!row) return '';
+  const nTx = TX.filter((t) => t.cat === row.id).length, nRec = RECURRING.filter((r) => r.cat === row.id).length;
+  const parent = row.parent;
+  const opts = leafCats(row.type).filter((o) => o.v !== row.id);
+  if (parent) { // mục con: thêm lựa chọn "Chung" (danh mục cha) và đưa các mục cùng cha lên đầu
+    const pr = CATEGORIES.find((c) => c.id === parent);
+    const sib = pr.children.map((c) => c.id);
+    opts.sort((a, b) => sib.includes(b.v) - sib.includes(a.v));
+    opts.unshift({ v: parent, l: `${pr.icon} Chung · ${esc(pr.name)}` });
+  }
+  const chip = (o) => `<button class="chip accent ${s.target === o.v ? 'on' : ''}" data-act="cm-pick" data-v="${esc(o.v)}">${o.l}</button>`;
+  const newChip = parent ? `<button class="chip ${s.target === '__new' ? 'on' : ''}" data-act="cm-pick" data-v="__new" style="${s.target === '__new' ? '' : 'color:var(--accent)'}">+ Mục con mới</button>` : '';
+  const newBox = s.target === '__new' ? `<div class="two" style="margin-top:10px;grid-template-columns:64px 1fr">
+      <input id="cm-icon" class="input" placeholder="${esc(cat(parent).icon)}" maxlength="4" value="${esc(s.newIcon)}" autocomplete="off" style="text-align:center">
+      <input id="cm-name" class="input" placeholder="Tên mục con mới" value="${esc(s.newName)}" autocomplete="off"></div>` : '';
+  const what = `${nTx} giao dịch${nRec ? ` và ${nRec} khoản định kỳ` : ''}`;
+  return `
+    <div class="sheet-head"><h3>Xóa ${esc(row.icon || cat(row.id).icon)} ${esc(row.name)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    <p class="muted" style="margin:0 0 4px;font-size:13.5px">Đang có ${what} dùng mục này. Chọn nơi chuyển sang trước khi xóa.</p>
+    <div class="field-label">Chuyển sang</div>
+    <div class="chips" style="flex-wrap:wrap">${opts.map(chip).join('')}${newChip}</div>
+    ${newBox}
+    <button class="btn danger" style="margin-top:16px" data-act="cm-save" ${s.target ? '' : 'disabled'}>Chuyển ${what} và xóa</button>`;
 }
 
 // --- Budget editor with optional offset category ---
@@ -1533,6 +1563,7 @@ const ACT = {
     const s = S.sheet;
     if (!s.confirmDel) { s.confirmDel = true; return renderSheet(false); }
     const err = s.onDelete();
+    if (err && typeof err === 'object') return err.next();
     if (err) { s.confirmDel = false; renderSheet(false); return toast(err); }
     closeSheet(); render(); toast('Đã xóa');
   },
@@ -1545,6 +1576,24 @@ const ACT = {
   'debt-new': () => debtForm(null),
   'debt-edit': (d) => debtForm(DEBTS.find((x) => x.id === d.id)),
   'cat-new': (d) => catForm(null, d.parent, d.type),
+  'cm-pick': (d) => { S.sheet.target = d.v; renderSheet(false); if (d.v === '__new') $('#cm-name')?.focus(); },
+  'cm-save': () => {
+    const s = S.sheet, row = CAT_ROWS.find((x) => x.id === s.id);
+    if (!row || !s.target) return;
+    let target = s.target;
+    if (target === '__new') {
+      const name = ($('#cm-name')?.value || s.newName).trim();
+      if (!name) return toast('Nhập tên mục con mới');
+      if (CAT_ROWS.some((x) => x.parent === row.parent && x.id !== row.id && x.name.toLowerCase() === name.toLowerCase())) return toast('Đã có mục con tên này');
+      target = uid().slice(0, 8);
+      saveRow('Categories', { id: target, parent: row.parent, name, icon: ($('#cm-icon')?.value || s.newIcon).trim(), type: row.type, order: CAT_ROWS.filter((x) => x.parent === row.parent).length + 1 });
+    }
+    let n = 0;
+    for (const t of TX.filter((x) => x.cat === row.id)) { saveRow('Transactions', { ...t, cat: target }); n++; }
+    for (const r of RECURRING.filter((x) => x.cat === row.id)) saveRow('Recurring', { ...r, cat: target });
+    removeRow('Categories', row.id);
+    closeSheet(); render(); toast(`Đã chuyển ${n} giao dịch sang ${cat(target).name} và xóa ${row.name}`);
+  },
   'cat-edit': (d) => catForm(d.id),
   'pin-change': () => openForm({
     title: 'Đổi mã PIN', cta: 'Đổi PIN', done: 'Đã đổi mã PIN',
@@ -1625,6 +1674,8 @@ document.addEventListener('input', (e) => {
     S.form.amount = parseTyped(el.value, cur);
     if (cur === 'VND') el.value = fmtInput(S.form.amount, cur);
     sizeAmount(el);
+  } else if (el.id === 'cm-name' || el.id === 'cm-icon') {
+    S.sheet[el.id === 'cm-name' ? 'newName' : 'newIcon'] = el.value;
   } else if (el.id === 'amt-input') {
     S.sheet.value = parseTyped(el.value, 'VND');
     el.value = fmtInput(S.sheet.value, 'VND');

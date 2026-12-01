@@ -44,7 +44,7 @@ function buildCats() {
   const parents = CAT_ROWS.filter((c) => !c.parent).sort(byOrder);
   CATEGORIES.splice(0, CATEGORIES.length, ...parents.map((p) => ({
     id: p.id, name: p.name, icon: p.icon || '📦', type: p.type, order: p.order,
-    children: CAT_ROWS.filter((c) => c.parent === p.id).sort(byOrder).map((c) => ({ id: c.id, name: c.name, order: c.order })),
+    children: CAT_ROWS.filter((c) => c.parent === p.id).sort(byOrder).map((c) => ({ id: c.id, name: c.name, icon: c.icon || '', order: c.order })),
   })));
 }
 
