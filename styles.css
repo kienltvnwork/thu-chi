@@ -211,7 +211,8 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 .budget-row { padding: 14px 16px; width: 100%; text-align: left; display: block; }
 .budget-top { display: flex; align-items: center; gap: 10px; }
 .budget-top .ico { flex-basis: 34px; width: 34px; height: 34px; font-size: 16px; border-radius: 11px; }
-.budget-name { flex: 1; font-weight: 500; }
+.budget-name { flex: 1; font-weight: 500; min-width: 0; }
+.limit-tag { margin-left: 8px; vertical-align: 2px; font-weight: 500; }
 .budget-row { cursor: pointer; }
 .edit-btn { margin-left: 8px; padding: 5px 12px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 600; }
 .budget-meta { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
