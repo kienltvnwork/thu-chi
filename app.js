@@ -968,10 +968,13 @@ function sheetCatDetail() {
   const items = inMonth(m).filter((t) => t.type === 'expense' && parentId(t.cat) === p.id)
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const spent = items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0), limit = budgetOf(p.id);
+  // Liệt kê mọi mục con (kể cả chưa chi = 0 ₫), mục đã chi xếp trước.
   const byChild = {};
-  for (const t of items) { const n = cat(t.cat).child?.name || 'Chung'; byChild[n] = (byChild[n] || 0) + toVND(t.amount, t.wallet); }
-  const parts = Object.entries(byChild).sort((a, b) => b[1] - a[1]);
-  const split = parts.length > 1 ? `<div class="card list">${parts.map(([n, v]) => `<div class="row"><span class="row-main"><div class="row-title">${esc(n)}</div></span><span class="row-end num">${vnd(v)}</span></div>`).join('')}</div>` : '';
+  for (const t of items) { const k = cat(t.cat).child?.id || ''; byChild[k] = (byChild[k] || 0) + toVND(t.amount, t.wallet); }
+  const parts = p.children.map((c) => ({ n: c.name, icon: c.icon || p.icon, v: byChild[c.id] || 0 }));
+  if (byChild['']) parts.push({ n: 'Chung', icon: p.icon, v: byChild[''] });
+  parts.sort((a, b) => b.v - a.v);
+  const split = parts.length > 1 ? `<div class="card list">${parts.map((x) => `<div class="row${x.v ? '' : ' zero'}"><span class="split-ico">${x.icon}</span><span class="row-main"><div class="row-title">${esc(x.n)}</div></span><span class="row-end num">${vnd(x.v)}</span></div>`).join('')}</div>` : '';
   const groups = {};
   for (const t of items) (groups[t.date] ||= []).push(t);
   const list = items.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
