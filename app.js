@@ -332,13 +332,13 @@ function txRow(t) {
   } else if (t.type === 'debt') {
     icon = '🤝'; title = t.note || 'Vay nợ';
     sub = `Vay nợ · ${w.name}`;
-    amt = (t.goalDir === 'in' ? '+' : '−') + money(t.amount, w.currency); cls = t.goalDir === 'in' ? 'inc' : '';
+    amt = (t.goalDir === 'in' ? '+' : '−') + money(t.amount, w.currency); cls = t.goalDir === 'in' ? 'inc' : 'exp';
   } else {
     const c = cat(t.cat);
     icon = c.icon; title = t.note || c.name;
     sub = `${c.name} · ${w.name}`;
     amt = (t.type === 'income' ? '+' : '−') + money(t.amount, w.currency);
-    cls = t.type === 'income' ? 'inc' : '';
+    cls = t.type === 'income' ? 'inc' : 'exp';
   }
   const conv = w.currency !== 'VND' ? `<small>≈ ${vnd(toVND(t.amount, t.wallet))}</small>` : '';
   return `<button class="row" data-act="tx" data-id="${t.id}">
@@ -443,7 +443,7 @@ function txListHtml() {
   for (const t of list) (groups[t.date] ||= []).push(t);
   return Object.entries(groups).map(([d, items]) => {
     const net = items.reduce((s, t) => s + (t.type === 'income' ? 1 : t.type === 'expense' ? -1 : 0) * toVND(t.amount, t.wallet), 0);
-    return `<div class="day-head"><span>${dayLabel(d)}</span><span class="num ${net > 0 ? 'inc' : ''}">${net > 0 ? '+' : net < 0 ? '−' : ''}${vnd(Math.abs(net))}</span></div>
+    return `<div class="day-head"><span>${dayLabel(d)}</span><span class="num ${net > 0 ? 'inc' : net < 0 ? 'exp' : ''}">${net > 0 ? '+' : net < 0 ? '−' : ''}${vnd(Math.abs(net))}</span></div>
       <div class="card list">${items.map(txRow).join('')}</div>`;
   }).join('');
 }
@@ -977,7 +977,7 @@ function sheetCatDetail() {
   const split = parts.length > 1 ? `<div class="card list">${parts.map((x) => `<div class="row${x.v ? '' : ' zero'}"><span class="split-ico">${x.icon}</span><span class="row-main"><div class="row-title">${esc(x.n)}</div></span><span class="row-end num">${vnd(x.v)}</span></div>`).join('')}</div>` : '';
   const groups = {};
   for (const t of items) (groups[t.date] ||= []).push(t);
-  const list = items.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
+  const list = items.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num exp">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
       <div class="card list">${g.map(txRow).join('')}</div>`).join('') : `<div class="empty"><div>🧾</div>Chưa có khoản chi nào trong tháng</div>`;
   return `
     <div class="sheet-head"><h3>${p.icon} ${esc(p.name)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
