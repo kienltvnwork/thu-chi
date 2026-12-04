@@ -850,7 +850,7 @@ function sheetAdd() {
     </div>
 
     <div class="amount-box ${f.flash ? 'flash' : ''}">
-      <div class="amt-wrap"><input id="f-amount" class="num ${f.type === 'expense' ? 'exp' : f.type === 'income' ? 'inc' : ''}" inputmode="${cur === 'VND' ? 'numeric' : 'decimal'}" placeholder="0" value="${fmtInput(f.amount, cur)}" autocomplete="off"><span class="cur">${cur === 'VND' ? '₫' : cur}</span></div>
+      <div class="amt-wrap"><input id="f-amount" class="num ${f.type === 'expense' ? 'exp' : f.type === 'income' ? 'inc' : ''}" inputmode="none" readonly placeholder="0" value="${fmtInput(f.amount, cur)}" autocomplete="off"><span class="cur">${cur === 'VND' ? '₫' : cur}</span></div>
       <div class="quick">${quick.map((q) => `<button data-act="f-quick" data-v="${q}">${cur === 'VND' ? short(q) : '$' + q}</button>`).join('')}</div>
     </div>
 
@@ -957,7 +957,7 @@ function sheetAmount() {
   return `
     <div class="sheet-head"><h3>${esc(s.title)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     ${s.sub ? `<p class="muted" style="margin:0 0 8px;font-size:13.5px">${s.sub}</p>` : ''}
-    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="numeric" placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
+    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="none" readonly placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
     <button class="btn" data-act="amt-save">${s.cta || 'Lưu'}</button>
 `;
 }
@@ -1025,7 +1025,7 @@ function sheetGoal() {
   return `
     <div class="sheet-head"><h3>${s.mode === 'in' ? 'Góp vào' : 'Rút từ'} "${esc(r.g.name)}"</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     <p class="muted num" style="margin:0 0 8px;font-size:13.5px">Đã có ${vnd(r.saved)} / ${vnd(r.g.target)} · nằm trong ${r.sw.icon} ${r.sw.name}</p>
-    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="numeric" placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
+    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="none" readonly placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
     <div class="field-label">${s.mode === 'in' ? 'Lấy tiền từ' : 'Chuyển tiền về'}</div>
     <div class="chips" style="flex-wrap:wrap">${spendChips}${unChip}</div>
     <div id="goal-preview" style="margin-top:14px">${goalPreview()}</div>
@@ -1044,7 +1044,11 @@ function fieldHtml(fd, v, s) {
   const usd = isMoney && s.values.currency === 'USD';
   const val = isMoney ? (usd ? (v || v === 0 ? String(v) : '') : (v ? nf.format(v) : v === 0 && fd.zero ? '0' : '')) : (v ?? '');
   const type = { date: 'date', month: 'month', password: 'password', pin: 'password' }[fd.type] || 'text';
-  const mode = fd.type === 'pin' || (isMoney && !usd) || fd.type === 'number' ? 'numeric' : usd ? 'decimal' : 'text';
+  const mode = isMoney ? 'none' : fd.type === 'pin' || fd.type === 'number' ? 'numeric' : 'text';
+  if (isMoney) {
+    const shown = val === '' ? '0' : val;
+    return label + `<button type="button" class="money-show ${val === '' ? 'empty' : ''}" data-for="${id}"><span class="num">${esc(shown)}</span><span class="cur">${usd ? '$' : '₫'}</span><span class="pen">Sửa</span></button><input id="${id}" class="ff-input" data-k="${fd.key}" type="hidden" value="${esc(val)}">${fd.hint ? `<p class="note-box">${fd.hint}</p>` : ''}`;
+  }
   return label + `<input id="${id}" class="input ff-input" data-k="${fd.key}" type="${type}" inputmode="${mode}" value="${esc(val)}" placeholder="${esc(fd.ph || '')}" autocomplete="off" ${fd.max ? `maxlength="${fd.max}"` : ''}>${fd.hint ? `<p class="note-box">${fd.hint}</p>` : ''}`;
 }
 function sheetForm() {
@@ -1271,7 +1275,7 @@ function sheetBudget() {
   return `
     <div class="sheet-head"><h3>${p.icon} Ngân sách ${p.name}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     <p class="muted num" style="margin:0 0 8px;font-size:13.5px">Đã chi tháng này ${vnd(spent[s.cat] || 0)} · hạn mức hiện tại ${vnd(budgetOf(s.cat))}</p>
-    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="numeric" placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
+    <div class="amount-box"><div class="amt-wrap"><input id="amt-input" class="num" inputmode="none" readonly placeholder="0" value="${fmtInput(s.value, 'VND')}" autocomplete="off"><span class="cur">₫</span></div></div>
     ${(spent[s.cat] || 0) > budgetOf(s.cat) ? `<button class="fit-btn" data-act="b-fit" data-v="${Math.ceil((spent[s.cat] || 0) / 50000) * 50000}">Tăng vừa đủ để hết vượt: ${vnd(Math.ceil((spent[s.cat] || 0) / 50000) * 50000)}</button>` : ''}
     <div class="field-label" id="offset-label">${offsetLabel()}</div>
     <div class="chips" style="flex-wrap:wrap">
@@ -1677,6 +1681,146 @@ document.addEventListener('click', (e) => {
   const fn = ACT[el.dataset.act];
   if (fn) fn(el.dataset, el, e);
 });
+
+// ---------- Màn nhập số tiền (bàn phím tính riêng, thay bàn phím iPhone) ----------
+// Ô tiền chỉ hiện số in sẵn; chạm vào số sẽ mở màn nhập toàn màn hình.
+const CALC = { el: null, tid: '', expr: '', orig: '', cur: 'VND', syncing: false };
+const CALC_OPS = '+−×÷';
+function isCalcInput(el) {
+  if (!el || el.tagName !== 'INPUT') return false;
+  if (el.id === 'f-amount' || el.id === 'amt-input') return true;
+  return el.classList.contains('ff-input') && S.sheet?.fields?.find((f) => f.key === el.dataset.k)?.type === 'money';
+}
+function calcCur(el) {
+  if (el.id === 'f-amount') return curOf(S.form.wallet);
+  if (el.classList.contains('ff-input')) return S.sheet?.values?.currency === 'USD' ? 'USD' : 'VND';
+  return 'VND';
+}
+function calcTitle(el) {
+  if (el.id === 'f-amount') return { expense: 'Số tiền chi', income: 'Số tiền thu', transfer: 'Số tiền chuyển' }[S.form.type] || 'Số tiền';
+  if (el.classList.contains('ff-input')) return S.sheet.fields.find((f) => f.key === el.dataset.k)?.label || 'Số tiền';
+  return { budget: 'Ngân sách tháng', goal: 'Số tiền' }[S.sheet?.kind] || 'Số tiền';
+}
+function calcEval(expr) {
+  const toks = expr.match(/\d+(?:\.\d*)?|\.\d+|[+−×÷]/g) || [];
+  while (toks.length && CALC_OPS.includes(toks[toks.length - 1])) toks.pop();
+  if (!toks.length) return null;
+  const terms = []; let cur = parseFloat(toks[0]) || 0, sign = 1;
+  for (let i = 1; i < toks.length; i += 2) {
+    const op = toks[i], v = parseFloat(toks[i + 1]) || 0;
+    if (op === '×') cur *= v;
+    else if (op === '÷') cur = v ? cur / v : cur;
+    else { terms.push(sign * cur); sign = op === '+' ? 1 : -1; cur = v; }
+  }
+  terms.push(sign * cur);
+  return terms.reduce((x, y) => x + y, 0);
+}
+function calcRound(v, cur) { return cur === 'VND' ? Math.round(v) : Math.round(v * 100) / 100; }
+function calcFmtNum(t, cur) {
+  const [i, d] = t.split('.');
+  const int = i ? nf.format(Number(i)) : '0';
+  return d === undefined ? int : int + (cur === 'VND' ? ',' : '.') + d;
+}
+function calcPretty(expr, cur) {
+  return (expr.match(/\d+(?:\.\d*)?|\.\d*|[+−×÷]/g) || []).map((t) => CALC_OPS.includes(t) ? ` ${t} ` : calcFmtNum(t, cur)).join('');
+}
+function calcTarget() { return CALC.tid ? document.getElementById(CALC.tid) : null; }
+function calcResult() { const r = calcEval(CALC.expr); return r === null ? null : calcRound(Math.max(0, r), CALC.cur); }
+function syncMoneyShow(el) {
+  const b = document.querySelector(`.money-show[data-for="${el.id}"] .num`);
+  if (b) b.textContent = el.value || '0';
+}
+function calcPush() {
+  const el = calcTarget();
+  if (!el) return calcClose();
+  const r = calcResult();
+  CALC.syncing = true;
+  el.value = r === null ? '' : String(r);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  CALC.syncing = false;
+  syncMoneyShow(el);
+  const hasOp = /[+−×÷]/.test(CALC.expr.slice(1));
+  // Số lớn: đang gõ biểu thức thì hiện biểu thức, xong thì hiện kết quả
+  $('#ae-val').textContent = CALC.expr ? (hasOp ? calcPretty(CALC.expr, CALC.cur) : calcFmtNum(CALC.expr, CALC.cur)) : '0';
+  $('#ae-val').classList.toggle('long', $('#ae-val').textContent.length > 11);
+  $('#ae-res').textContent = hasOp && r !== null ? '= ' + money(r, CALC.cur) : '';
+}
+function calcKey(k) {
+  const e = CALC.expr, last = e.slice(-1), num = (e.match(/[\d.]*$/) || [''])[0];
+  if (k === 'C') CALC.expr = '';
+  else if (k === '⌫') CALC.expr = e.slice(0, -1);
+  else if (k === 'back') { CALC.expr = CALC.orig; calcPush(); return calcClose(); }
+  else if (k === 'ok') {
+    const r = calcResult();
+    CALC.expr = r === null ? '' : String(r);
+    calcPush(); return calcClose();
+  } else if (CALC_OPS.includes(k)) {
+    if (!e) return;
+    CALC.expr = CALC_OPS.includes(last) ? e.slice(0, -1) + k : e + k;
+  } else if (k === '.') {
+    if (num.includes('.')) return;
+    CALC.expr = e + (num ? '.' : '0.');
+  } else if (k === '000') {
+    if (!num || /^0+$/.test(num)) return;
+    CALC.expr = e + '000';
+  } else {
+    CALC.expr = num === '0' ? e.slice(0, -1) + k : e + k;
+  }
+  if (CALC.expr.replace(/\D/g, '').length > 15) { CALC.expr = e; return; }
+  calcPush();
+}
+function calcBuild() {
+  const keys = [['C', 'C', 'op'], ['÷', '÷', 'op'], ['×', '×', 'op'], ['⌫', '⌫', 'op'],
+    ['7', '7'], ['8', '8'], ['9', '9'], ['−', '−', 'op'],
+    ['4', '4'], ['5', '5'], ['6', '6'], ['+', '+', 'op'],
+    ['1', '1'], ['2', '2'], ['3', '3'], ['ok', 'Xong', 'done'],
+    ['0', '0'], ['000', '000'], ['.', ',', 'dot']];
+  CALC.el = document.createElement('div');
+  CALC.el.id = 'amt-ed';
+  CALC.el.innerHTML = `
+    <div class="ae-top"><button type="button" class="icon-btn" data-k="back" aria-label="Quay lại">${I.back}</button><h3 id="ae-title"></h3><span></span></div>
+    <div class="ae-main">
+      <div class="ae-num"><span id="ae-cur" class="ae-cur"></span><span id="ae-val" class="num"></span><button type="button" class="ae-clear" data-k="C" aria-label="Xóa hết">${I.close}</button></div>
+      <div id="ae-res" class="ae-res num"></div>
+    </div>
+    <div class="calc-keys">${keys.map(([k, l, c]) => `<button type="button" class="${c || ''}" data-k="${k}">${l}</button>`).join('')}</div>`;
+  CALC.el.addEventListener('pointerdown', (ev) => { if (ev.target.closest('button')) ev.preventDefault(); });
+  CALC.el.addEventListener('click', (ev) => { ev.stopPropagation(); const b = ev.target.closest('button'); if (b) calcKey(b.dataset.k); });
+  document.body.appendChild(CALC.el);
+}
+function calcOpen(el) {
+  if (!el) return;
+  if (!CALC.el) calcBuild();
+  document.activeElement?.blur?.();
+  CALC.tid = el.id;
+  CALC.cur = calcCur(el);
+  const v = el.id === 'f-amount' ? S.form.amount : el.id === 'amt-input' ? S.sheet?.value : S.sheet?.values?.[el.dataset.k];
+  CALC.expr = CALC.orig = Number(v) ? String(Number(v)) : '';
+  $('#ae-title').textContent = calcTitle(el);
+  $('#ae-cur').textContent = CALC.cur === 'VND' ? '₫' : '$';
+  const tone = el.id === 'f-amount' ? S.form.type : '';
+  $('#ae-val').className = 'num ' + (tone === 'expense' ? 'exp' : tone === 'income' ? 'inc' : '');
+  CALC.el.querySelector('.dot').textContent = CALC.cur === 'VND' ? ',' : '.';
+  calcPush();
+  CALC.el.classList.add('show');
+}
+function calcClose() {
+  CALC.tid = '';
+  CALC.el?.classList.remove('show');
+}
+// Chạm vào số tiền (ô số lớn hoặc số in trong form) để mở màn nhập
+document.addEventListener('click', (e) => {
+  const show = e.target.closest('.money-show');
+  if (show) { e.stopPropagation(); return calcOpen(document.getElementById(show.dataset.for)); }
+  if (isCalcInput(e.target)) { e.stopPropagation(); calcOpen(e.target); }
+}, true);
+// Bàn phím máy tính khi màn nhập đang mở
+document.addEventListener('keydown', (e) => {
+  if (!CALC.tid) return;
+  const map = { Enter: 'ok', Escape: 'back', Backspace: '⌫', '+': '+', '-': '−', '*': '×', '/': '÷', '.': '.', ',': '.', Delete: 'C' };
+  const k = /^\d$/.test(e.key) ? e.key : map[e.key];
+  if (k) { e.preventDefault(); e.stopPropagation(); calcKey(k); }
+}, true);
 
 function parseTyped(raw, cur) {
   if (cur === 'VND') return Number(raw.replace(/\D/g, '')) || 0;

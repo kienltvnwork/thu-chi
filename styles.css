@@ -408,3 +408,48 @@ a.row { color: inherit; text-decoration: none; }
 
 .row.zero .row-title, .row.zero .row-end { color: var(--muted); }
 .split-ico { width: 22px; text-align: center; margin-right: 10px; flex: none; }
+
+/* Màn nhập số tiền (toàn màn hình, bàn phím tính riêng) */
+#amt-ed {
+  position: fixed; inset: 0; z-index: 60; background: var(--bg);
+  display: flex; flex-direction: column; max-width: 480px; margin: 0 auto;
+  padding: calc(8px + var(--safe-t)) 0 0;
+  transform: translateY(100%); transition: transform .24s cubic-bezier(.2,.8,.2,1);
+}
+#amt-ed.show { transform: none; }
+.ae-top { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: 4px 12px; }
+.ae-top h3 { margin: 0; text-align: center; font-size: 17px; font-weight: 600; }
+.ae-main { flex: 1; padding: 28px 20px 12px; display: flex; flex-direction: column; justify-content: flex-start; }
+.ae-num { display: flex; align-items: baseline; gap: 10px; }
+.ae-cur { font-size: 26px; font-weight: 600; color: var(--muted); text-decoration: underline; }
+#ae-val { flex: 1; min-width: 0; font-size: 46px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; line-height: 1.1; }
+#ae-val.long { font-size: 32px; }
+#ae-val.exp { color: var(--expense); }
+#ae-val.inc { color: var(--income); }
+.ae-clear { width: 30px; height: 30px; border-radius: 50%; background: var(--line); display: grid; place-items: center; align-self: center; flex: none; }
+.ae-clear svg { width: 14px; height: 14px; stroke: var(--muted); stroke-width: 2.5; fill: none; }
+.ae-res { margin-top: 10px; font-size: 18px; font-weight: 600; color: var(--muted); min-height: 24px; }
+.calc-keys {
+  display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 54px; gap: 8px;
+  background: var(--surface-2); border-top: 1px solid var(--line); padding: 10px 10px calc(10px + var(--safe-b));
+}
+.calc-keys button {
+  border: 0; border-radius: 13px; background: var(--surface); color: var(--text);
+  font: 500 23px "Be Vietnam Pro", system-ui, sans-serif; box-shadow: 0 1px 0 rgba(17,24,39,.08);
+  touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.calc-keys button:active { background: var(--line); }
+.calc-keys button.op { background: var(--accent-soft); color: var(--accent); }
+.calc-keys button.done { grid-row: span 2; background: var(--accent); color: var(--accent-ink); font-size: 18px; font-weight: 600; }
+.calc-keys button.done:active { filter: brightness(.92); }
+
+/* Số tiền in sẵn trong form, chạm để sửa */
+.money-show {
+  display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left;
+  padding: 2px 2px 8px; border-bottom: 1.5px dashed var(--line); background: none;
+}
+.money-show .num { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+.money-show .cur { font-size: 15px; font-weight: 600; color: var(--muted); }
+.money-show .pen { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 4px 10px; border-radius: 999px; align-self: center; }
+.money-show.empty .num { color: var(--faint); }
+#f-amount, #amt-input { cursor: pointer; caret-color: transparent; }
