@@ -804,7 +804,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : s.kind === 'walletMove' ? sheetWalletMove() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -1131,7 +1131,10 @@ function walletForm(w, preset = {}) {
     },
     onDelete: w ? () => {
       if (hostedIn(w.id).length) return 'Ví đang chứa khoản cầm hộ, xóa hoặc chuyển khoản đó trước';
-      if (used || GOALS.some((g) => g.wallet === w.id) || RECURRING.some((r) => r.wallet === w.id || r.to === w.id)) return 'Ví đang có giao dịch/mục tiêu, không xóa được';
+      if (used || GOALS.some((g) => g.wallet === w.id) || RECURRING.some((r) => r.wallet === w.id || r.to === w.id) || balance(w.id)) {
+        if (!walletMoveTargets(w).length) return GOALS.some((g) => g.wallet === w.id) ? 'Cần một ví tiết kiệm khác cùng tiền tệ để nhận mục tiêu' : 'Cần một ví khác cùng tiền tệ để gộp vào';
+        return { next: () => openSheet({ kind: 'walletMove', id: w.id, target: null }) };
+      }
       removeRow('Wallets', w.id);
     } : null,
   });
@@ -1255,6 +1258,47 @@ function catForm(c, parentIdArg, typeArg) {
 }
 
 // --- Xóa danh mục đang có giao dịch: chuyển giao dịch sang mục khác (hoặc mục con mới) rồi xóa ---
+// --- Xóa ví đã dùng: gộp giao dịch, định kỳ, mục tiêu và số dư sang ví khác ---
+function walletMoveTargets(w) {
+  const needSaving = GOALS.some((g) => g.wallet === w.id);
+  return ORDERED_WALLETS().filter((x) => x.id !== w.id && x.currency === w.currency && hostOf(x) !== w.id && (!needSaving || x.kind === 'saving'));
+}
+function sheetWalletMove() {
+  const s = S.sheet, w = walletOf(s.id);
+  if (!w) return '';
+  const nTx = TX.filter((t) => t.wallet === w.id || t.to === w.id).length;
+  const nRec = RECURRING.filter((r) => r.wallet === w.id || r.to === w.id).length;
+  const nGoal = GOALS.filter((g) => g.wallet === w.id).length;
+  const b = balance(w.id);
+  const parts = [nTx && `${nTx} giao dịch`, nRec && `${nRec} khoản định kỳ`, nGoal && `${nGoal} mục tiêu`].filter(Boolean).join(', ');
+  const tg = s.target ? walletOf(s.target) : null;
+  const chip = (x) => `<button class="chip accent ${s.target === x.id ? 'on' : ''}" data-act="wm-pick" data-v="${x.id}">${x.icon} ${esc(x.name)} · ${short(kindHeld(x.kind) ? balance(x.id) : physBalance(x.id))}</button>`;
+  return `
+    <div class="sheet-head"><h3>Xóa ${w.icon} ${esc(w.name)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    <p class="muted" style="margin:0 0 4px;font-size:13.5px">Ví đang có ${parts || 'số dư'}${b ? ` và số dư <b class="num">${money(b, w.currency)}</b>` : ''}. Chọn ví để gộp vào, lịch sử Thu/Chi giữ nguyên.</p>
+    <div class="field-label">Gộp vào ví</div>
+    <div class="chips" style="flex-wrap:wrap">${walletMoveTargets(w).map(chip).join('')}</div>
+    ${tg ? `<p class="note-box">Sau khi gộp: ${tg.icon} ${esc(tg.name)} thêm ${money(b, w.currency)}${isHeld(w.id) && !isHeld(tg.id) ? '. Lưu ý: tiền cầm hộ gộp vào ví của bạn sẽ được tính là tiền của bạn.' : ''}</p>` : ''}
+    <button class="btn danger" style="margin-top:16px" data-act="wm-save" ${s.target ? '' : 'disabled'}>Gộp ${tg ? 'vào ' + esc(tg.name) : ''} và xóa ${esc(w.name)}</button>`;
+}
+function walletMoveSave() {
+  const s = S.sheet, w = walletOf(s.id), tg = walletOf(s.target);
+  if (!w || !tg) return;
+  const b = balance(w.id);
+  let n = 0;
+  for (const t of TX.filter((x) => x.wallet === w.id || x.to === w.id)) {
+    const nt = { ...t, wallet: t.wallet === w.id ? tg.id : t.wallet, to: t.to === w.id ? tg.id : t.to };
+    // Chuyển qua lại giữa 2 ví vừa gộp thì thành vô nghĩa: xóa (trừ phân bổ mục tiêu trong ví tiết kiệm)
+    if (nt.type === 'transfer' && nt.wallet === nt.to && !nt.goal) { removeRow('Transactions', t.id); continue; }
+    saveRow('Transactions', nt); n++;
+  }
+  for (const r of RECURRING.filter((x) => x.wallet === w.id || x.to === w.id)) saveRow('Recurring', { ...r, wallet: r.wallet === w.id ? tg.id : r.wallet, to: r.to === w.id ? tg.id : r.to });
+  for (const g of GOALS.filter((x) => x.wallet === w.id)) saveRow('Goals', { ...g, wallet: tg.id });
+  saveRow('Wallets', { ...tg, initial: Number(tg.initial || 0) + Number(w.initial || 0) });
+  removeRow('Wallets', w.id);
+  closeSheet(); render();
+  toast(`Đã gộp ${w.name} vào ${tg.name}${b ? ' · +' + short(b) : ''}`);
+}
 function sheetCatMove() {
   const s = S.sheet, row = CAT_ROWS.find((x) => x.id === s.id);
   if (!row) return '';
@@ -1639,6 +1683,8 @@ const ACT = {
   'debt-new': () => debtForm(null),
   'debt-edit': (d) => debtForm(DEBTS.find((x) => x.id === d.id)),
   'cat-new': (d) => catForm(null, d.parent, d.type),
+  'wm-pick': (d) => { S.sheet.target = d.v; renderSheet(false); },
+  'wm-save': () => walletMoveSave(),
   'cm-pick': (d) => { S.sheet.target = d.v; renderSheet(false); if (d.v === '__new') $('#cm-name')?.focus(); },
   'cm-save': () => {
     const s = S.sheet, row = CAT_ROWS.find((x) => x.id === s.id);
