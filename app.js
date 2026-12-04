@@ -599,7 +599,7 @@ function viewMore() {
 
 function walletRow(w) {
   const b = kindHeld(w.kind) ? balance(w.id) : physBalance(w.id);
-  return `<button class="row" data-act="wallet-edit" data-id="${w.id}"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${w.name}</div><div class="row-sub">${w.kind === 'saving' ? 'Ví tiết kiệm' : kindHeld(w.kind) ? (hostOf(w) ? `Cầm hộ · nằm trong ${walletOf(hostOf(w))?.name || 'ví'}` : 'Ví giữ hộ · không tính vào tài sản') : w.currency === 'VND' ? 'VNĐ' : `${w.currency} · 1 ${w.currency} = ${vnd(RATES[w.currency])}`}</div></span>
+  return `<button class="row" data-act="wallet-edit" data-id="${w.id}"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${w.name}</div><div class="row-sub">${w.kind === 'saving' ? 'Ví tiết kiệm' : kindHeld(w.kind) ? (hostOf(w) ? `Trong ${walletOf(hostOf(w))?.name || 'ví'}` : 'Ví riêng') : w.currency === 'VND' ? 'VNĐ' : `${w.currency} · 1 ${w.currency} = ${vnd(RATES[w.currency])}`}</div></span>
     <span class="row-end num">${money(b, w.currency)}${w.currency !== 'VND' ? `<small>≈ ${vnd(b * RATES[w.currency])}</small>` : ''}</span>${DRAG_ICON}</button>`;
 }
 const DRAG_ICON = '<span class="drag-h" aria-label="Kéo để đổi thứ tự"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span>';
@@ -629,8 +629,8 @@ function viewWallets() {
       <p class="hint-line">Giữ ☰ rồi kéo để đổi thứ tự. Ví trên cùng được chọn sẵn khi thêm giao dịch.</p></div>
     <div class="section"><div class="section-head"><h2>Ví tiết kiệm</h2><button class="link" data-act="sub" data-r="goals">Mục tiêu</button></div>
       <div class="card list wsort">${savings || '<div class="empty">Chưa có ví tiết kiệm</div>'}</div></div>
-    ${HELD_WALLETS().some((w) => !hostOf(w)) ? `<div class="section"><div class="section-head"><h2>Ví giữ hộ</h2></div>
-      <div class="card list wsort">${HELD_WALLETS().filter((w) => !hostOf(w)).map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}</div>`).join('')}</div></div>` : ''}
+    ${HELD_WALLETS().length ? `<div class="section"><div class="section-head"><h2>Ví giữ hộ</h2><span class="muted num" style="font-size:13px">${vnd(heldTotal())}</span></div>
+      <div class="card list wsort">${HELD_WALLETS().map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}</div>`).join('')}</div></div>` : ''}
     ${HELD_WALLETS().length ? `<p class="hint-line">🤲 Tiền cầm hộ là tiền của người khác: không tính vào tài sản và Thu/Chi. Chuyển từ ví của bạn vào khoản cầm hộ tính là một khoản chi.</p>` : ''}
     <div class="btn-row" style="margin-top:14px">
       <button class="btn secondary" data-act="wallet-new">+ Thêm ví</button>
