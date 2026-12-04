@@ -357,7 +357,7 @@ function context_() {
     if (kids.length) kids.forEach((k) => leaf.push({ id: k.id, label: `${p.name} › ${k.name}`, type: p.type }));
     else leaf.push({ id: p.id, label: p.name, type: p.type });
   });
-  const wText = wallets.map((w) => `- ${w.id}: ${w.name} (${w.currency}${w.kind === 'saving' ? ', ví tiết kiệm' : ''})`).join('\n');
+  const wText = wallets.map((w) => `- ${w.id}: ${w.name} (${w.currency}${w.kind === 'saving' ? ', ví tiết kiệm' : String(w.kind || '').indexOf('held') === 0 ? ', tiền cầm hộ người khác' : ''})`).join('\n');
   const cText = leaf.map((c) => `- ${c.id}: ${c.label} [${c.type === 'income' ? 'thu' : 'chi'}]`).join('\n');
   return { walletIds: wallets.map((w) => w.id), catIds: leaf.map((c) => c.id), wText, cText };
 }
@@ -468,9 +468,9 @@ function dailyJob() {
   // 3. Cảnh báo ngân sách (mỗi mức chỉ gửi 1 lần/tháng)
   if (on_(s, 'alertBudget')) {
     const wallets = readTable_('Wallets'), cats = readTable_('Categories'), rates = rates_();
-    const spent = {};
+    const spent = {}, held = heldIds_(wallets);
     readTable_('Transactions').forEach((t) => {
-      if (t.type === 'expense' && t.date.slice(0, 7) === month) {
+      if (t.type === 'expense' && t.date.slice(0, 7) === month && !held[t.wallet]) {
         const p = parentOf_(t.cat, cats);
         spent[p] = (spent[p] || 0) + toVnd_(t.amount, t.wallet, wallets, rates);
       }
@@ -492,12 +492,20 @@ function dailyJob() {
   if (notes.length) sendMail_(`${notes.length} điều cần để ý hôm nay`, notes.map((n) => `<p>${n}</p>`).join(''));
 }
 
+// Tiền cầm hộ (kind 'held' hoặc 'held:<ví chứa>'): không tính vào Thu/Chi, ngân sách
+function heldIds_(wallets) {
+  const r = {};
+  wallets.forEach((w) => { if (w.kind === 'held' || String(w.kind || '').indexOf('held:') === 0) r[w.id] = true; });
+  return r;
+}
+
 function summary_(from, to, title) {
   const wallets = readTable_('Wallets'), cats = readTable_('Categories'), rates = rates_();
   const tx = readTable_('Transactions').filter((t) => t.date >= from && t.date <= to);
   let inc = 0, exp = 0, saved = 0;
-  const byCat = {};
+  const byCat = {}, held = heldIds_(wallets);
   tx.forEach((t) => {
+    if (held[t.wallet]) return; // ví giữ hộ: tiền của người khác, không tính
     const v = toVnd_(t.amount, t.wallet, wallets, rates);
     if (t.type === 'income') inc += v;
     if (t.type === 'expense') { exp += v; const p = parentOf_(t.cat, cats); byCat[p] = (byCat[p] || 0) + v; }

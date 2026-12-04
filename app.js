@@ -74,6 +74,7 @@ function balance(wid) {
   for (const t of TX) {
     if (t.type === 'income' && t.wallet === wid) b += t.amount;
     if (t.type === 'expense' && t.wallet === wid) b -= t.amount;
+    if (t.type === 'expense' && t.to === wid) b += toVND(t.amount, t.wallet) / RATES[w.currency]; // chi từ ví mình vào ví giữ hộ
     if (t.type === 'debt' && t.wallet === wid) b += (t.goalDir === 'in' ? 1 : -1) * t.amount; // vay/cho vay: chỉ đổi số dư, không tính Thu/Chi
     if (t.type === 'transfer') {
       if (t.wallet === wid) b -= t.amount;
@@ -82,12 +83,25 @@ function balance(wid) {
   }
   return b;
 }
-const netWorth = () => WALLETS.reduce((s, w) => s + balance(w.id) * RATES[w.currency], 0);
 const isSaving = (wid) => walletOf(wid)?.kind === 'saving';
-const SPEND_WALLETS = () => WALLETS.filter((w) => w.kind !== 'saving');
+// Ví giữ hộ: tiền của người khác, không tính vào tài sản hay Thu/Chi của mình
+// kind 'held' = ví giữ hộ đứng riêng; 'held:<id ví>' = khoản cầm hộ nằm bên trong ví đó
+const kindHeld = (k) => k === 'held' || String(k || '').startsWith('held:');
+const hostOf = (w) => w && String(w.kind || '').startsWith('held:') ? w.kind.slice(5) : '';
+const isHeld = (wid) => kindHeld(walletOf(wid)?.kind);
+const hostedIn = (wid) => WALLETS.filter((w) => hostOf(w) === wid);
+// Tổng tiền thật trong ví = phần của mình + các khoản cầm hộ nằm trong ví
+const physBalance = (wid) => balance(wid) + hostedIn(wid).reduce((s, h) => s + balance(h.id), 0);
+const counts = (t) => !isHeld(t.wallet);
+const SPEND_WALLETS = () => WALLETS.filter((w) => w.kind !== 'saving' && !kindHeld(w.kind));
 const SAVING_WALLETS = () => WALLETS.filter((w) => w.kind === 'saving');
-// Ví chi tiêu trước, ví tiết kiệm sau, mỗi nhóm theo thứ tự người dùng kéo
-const ORDERED_WALLETS = () => [...SPEND_WALLETS(), ...SAVING_WALLETS()];
+const HELD_WALLETS = () => WALLETS.filter((w) => kindHeld(w.kind));
+const netWorth = () => WALLETS.filter((w) => !kindHeld(w.kind)).reduce((s, w) => s + balance(w.id) * RATES[w.currency], 0);
+const heldTotal = () => HELD_WALLETS().reduce((s, w) => s + balance(w.id) * RATES[w.currency], 0);
+// Ví chi tiêu trước, rồi ví tiết kiệm, ví giữ hộ cuối; mỗi nhóm theo thứ tự người dùng kéo
+const ORDERED_WALLETS = () => [...SPEND_WALLETS(), ...SAVING_WALLETS(), ...HELD_WALLETS()];
+// Chuyển từ ví của mình sang ví giữ hộ = một khoản chi
+const givesHeld = (f) => f.type === 'transfer' && isHeld(f.to) && !isHeld(f.wallet);
 const spendable = () => SPEND_WALLETS().reduce((s, w) => s + balance(w.id) * RATES[w.currency], 0);
 const savedTotal = () => SAVING_WALLETS().reduce((s, w) => s + balance(w.id), 0);
 const goalOf = (id) => GOALS.find((g) => g.id === id);
@@ -107,6 +121,7 @@ const inMonth = (m) => TX.filter((t) => t.date.startsWith(m));
 function totals(m) {
   let inc = 0, exp = 0;
   for (const t of inMonth(m)) {
+    if (!counts(t)) continue;
     if (t.type === 'income') inc += toVND(t.amount, t.wallet);
     if (t.type === 'expense') exp += toVND(t.amount, t.wallet);
   }
@@ -114,7 +129,7 @@ function totals(m) {
 }
 function spentByParent(m) {
   const r = {};
-  for (const t of inMonth(m)) if (t.type === 'expense') {
+  for (const t of inMonth(m)) if (t.type === 'expense' && counts(t)) {
     const p = parentId(t.cat);
     r[p] = (r[p] || 0) + toVND(t.amount, t.wallet);
   }
@@ -336,9 +351,9 @@ function txRow(t) {
   } else {
     const c = cat(t.cat);
     icon = c.icon; title = t.note || c.name;
-    sub = `${c.name} · ${w.name}`;
+    sub = t.to ? `${c.name} · ${w.name} → ${walletOf(t.to).name}` : `${c.name} · ${w.name}`;
     amt = (t.type === 'income' ? '+' : '−') + money(t.amount, w.currency);
-    cls = t.type === 'income' ? 'inc' : 'exp';
+    cls = !counts(t) ? 'muted' : t.type === 'income' ? 'inc' : 'exp';
   }
   const conv = w.currency !== 'VND' ? `<small>≈ ${vnd(toVND(t.amount, t.wallet))}</small>` : '';
   return `<button class="row" data-act="tx" data-id="${t.id}">
@@ -403,11 +418,14 @@ function viewHome() {
 
     <section class="section">
       <div class="section-head"><h2>Ví · tổng ${short(netWorth())}</h2><button class="link" data-act="sub" data-r="wallets">Chi tiết</button></div>
-      <div class="split-stat">
-        <button class="wide main-stat" data-act="sub" data-r="wallets"><span><small>Có thể chi</small><b class="num">${vnd(spendable())}</b></span><span class="chev">›</span></button>
-        <button class="stat-btn ${bal.net < 0 ? 'alert' : ''}" data-act="balance"><small>Cân đối</small><b class="num ${bal.net < 0 ? 'exp' : 'inc'}">${bal.net < 0 ? '−' : bal.net > 0 ? '+' : ''}${vnd(Math.abs(bal.net))}</b><span class="stat-sub">${bal.net < 0 ? 'Đang thiếu · chạm để bù' : 'Dư sau ngân sách còn lại'}</span></button>
-        <button class="stat-btn" data-act="sub" data-r="goals"><small>Tiết kiệm</small><b class="num">${vnd(savedTotal())}</b><span class="stat-sub">${GOALS.length} mục tiêu</span></button>
-        ${debtStat()}
+      <div class="stat-grid">
+        <button class="stat-btn big" data-act="sub" data-r="wallets"><small>Có thể chi</small><b class="num">${vnd(spendable())}</b><span class="stat-sub">${SPEND_WALLETS().length} ví chi tiêu</span></button>
+        <button class="stat-btn big ${bal.net < 0 ? 'alert' : ''}" data-act="balance"><small>Cân đối</small><b class="num ${bal.net < 0 ? 'exp' : 'inc'}">${bal.net < 0 ? '−' : bal.net > 0 ? '+' : ''}${vnd(Math.abs(bal.net))}</b><span class="stat-sub">${bal.net < 0 ? 'Đang thiếu · chạm để bù' : 'Dư sau ngân sách'}</span></button>
+      </div>
+      <div class="stat-grid ${HELD_WALLETS().length ? 'three' : ''}">
+        <button class="stat-btn" data-act="sub" data-r="goals"><small>Tiết kiệm</small><b class="num">${HELD_WALLETS().length ? short(savedTotal()) : vnd(savedTotal())}</b><span class="stat-sub">${GOALS.length} mục tiêu</span></button>
+        ${debtStat(!!HELD_WALLETS().length)}
+        ${HELD_WALLETS().length ? `<button class="stat-btn" data-act="sub" data-r="wallets"><small>Cầm hộ</small><b class="num held">${short(heldTotal())}</b><span class="stat-sub">${HELD_WALLETS().length} khoản</span></button>` : ''}
       </div>
     </section>
 
@@ -442,7 +460,7 @@ function txListHtml() {
   const groups = {};
   for (const t of list) (groups[t.date] ||= []).push(t);
   return Object.entries(groups).map(([d, items]) => {
-    const net = items.reduce((s, t) => s + (t.type === 'income' ? 1 : t.type === 'expense' ? -1 : 0) * toVND(t.amount, t.wallet), 0);
+    const net = items.reduce((s, t) => s + (!counts(t) ? 0 : t.type === 'income' ? 1 : t.type === 'expense' ? -1 : 0) * toVND(t.amount, t.wallet), 0);
     return `<div class="day-head"><span>${dayLabel(d)}</span><span class="num ${net > 0 ? 'inc' : net < 0 ? 'exp' : ''}">${net > 0 ? '+' : net < 0 ? '−' : ''}${vnd(Math.abs(net))}</span></div>
       <div class="card list">${items.map(txRow).join('')}</div>`;
   }).join('');
@@ -556,12 +574,10 @@ function sheetBalance() {
 
 // Vay nợ ròng: người khác còn nợ mình trừ mình còn nợ người khác
 function debtLeft(kind) { return DEBTS.filter((d) => d.kind === kind).reduce((s, d) => s + Math.max(0, d.amount - d.paid), 0); }
-function debtStat() {
+function debtStat(compact) {
   const lend = debtLeft('lend'), borrow = debtLeft('borrow'), net = lend - borrow;
   const cls = net > 0 ? 'inc' : net < 0 ? 'exp' : '';
-  return `<button class="wide" data-act="sub" data-r="debts">
-    <span><small>Vay nợ</small><b class="num ${cls}">${net > 0 ? '+' : net < 0 ? '−' : ''}${vnd(Math.abs(net))}</b></span>
-    <span class="debt-sub num">Cho vay ${short(lend)}<br>Đi vay ${short(borrow)}</span><span class="chev">›</span></button>`;
+  return `<button class="stat-btn" data-act="sub" data-r="debts"><small>Vay nợ</small><b class="num ${cls}">${net > 0 ? '+' : net < 0 ? '−' : ''}${compact ? short(Math.abs(net)) : vnd(Math.abs(net))}</b><span class="stat-sub num ${compact ? 'wrap' : ''}">Cho ${short(lend)}${compact ? '<br>' : ' · '}Vay ${short(borrow)}</span></button>`;
 }
 
 function viewMore() {
@@ -582,16 +598,23 @@ function viewMore() {
 }
 
 function walletRow(w) {
-  const b = balance(w.id);
-  return `<button class="row" data-act="wallet-edit" data-id="${w.id}"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${w.name}</div><div class="row-sub">${w.kind === 'saving' ? 'Ví tiết kiệm' : w.currency === 'VND' ? 'VNĐ' : `${w.currency} · 1 ${w.currency} = ${vnd(RATES[w.currency])}`}</div></span>
+  const b = kindHeld(w.kind) ? balance(w.id) : physBalance(w.id);
+  return `<button class="row" data-act="wallet-edit" data-id="${w.id}"><span class="ico">${w.icon}</span><span class="row-main"><div class="row-title">${w.name}</div><div class="row-sub">${w.kind === 'saving' ? 'Ví tiết kiệm' : kindHeld(w.kind) ? (hostOf(w) ? `Cầm hộ · nằm trong ${walletOf(hostOf(w))?.name || 'ví'}` : 'Ví giữ hộ · không tính vào tài sản') : w.currency === 'VND' ? 'VNĐ' : `${w.currency} · 1 ${w.currency} = ${vnd(RATES[w.currency])}`}</div></span>
     <span class="row-end num">${money(b, w.currency)}${w.currency !== 'VND' ? `<small>≈ ${vnd(b * RATES[w.currency])}</small>` : ''}</span>${DRAG_ICON}</button>`;
 }
 const DRAG_ICON = '<span class="drag-h" aria-label="Kéo để đổi thứ tự"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg></span>';
+// Dòng con dưới ví: phần của bạn + từng khoản cầm hộ nằm trong ví (chạm để sửa khoản đó)
+function heldSubRows(w) {
+  const hs = hostedIn(w.id);
+  if (!hs.length) return '';
+  return `<div class="row sub-row"><span class="mini-ico">👤</span><span class="row-main">Của bạn</span><span class="num">${money(balance(w.id), w.currency)}</span></div>`
+    + hs.map((h) => `<button class="row sub-row held-sub" data-act="wallet-edit" data-id="${h.id}"><span class="mini-ico">${h.icon}</span><span class="row-main">${esc(h.name)} <span class="tag held-tag">cầm hộ</span></span><span class="num">${money(balance(h.id), w.currency)}</span></button>`).join('');
+}
 function viewWallets() {
   const savings = SAVING_WALLETS().map((w) => {
     const parts = GOALS.filter((g) => g.wallet === w.id).map((g) => `<div class="row sub-row"><span class="mini-ico">${g.icon}</span><span class="row-main">${esc(g.name)}</span><span class="num">${vnd(goalSaved(g))}</span></div>`).join('');
     const un = unallocated(w.id);
-    return `<div class="wgroup" data-id="${w.id}">` + walletRow(w) + parts + `<div class="row sub-row"><span class="mini-ico">◌</span><span class="row-main muted">Chưa phân bổ</span><span class="num muted">${vnd(un)}</span></div></div>`;
+    return `<div class="wgroup" data-id="${w.id}">` + walletRow(w) + heldSubRows(w) + parts + `<div class="row sub-row"><span class="mini-ico">◌</span><span class="row-main muted">Chưa phân bổ</span><span class="num muted">${vnd(un)}</span></div></div>`;
   }).join('');
   return `
     <div class="card pad"><div class="muted" style="font-size:13px">Tổng tài sản (quy đổi VNĐ)</div><b class="num" style="font-size:26px">${vnd(netWorth())}</b>
@@ -599,12 +622,16 @@ function viewWallets() {
         <div><small>Có thể chi</small><b class="num">${vnd(spendable())}</b></div>
         <div><small>Đang để dành</small><b class="num">${vnd(savedTotal())}</b></div>
       </div>
+      ${HELD_WALLETS().length ? `<div class="note-box" style="padding:8px 0 0">🤲 Đang giữ hộ <b class="num">${vnd(heldTotal())}</b> · không tính vào tổng</div>` : ''}
       <div class="note-box" style="padding:8px 0 0">1 USD = ${vnd(RATES.USD)}${RATE_UPDATED ? ' · cập nhật ' + RATE_UPDATED : ''} · chạm vào ví để sửa</div></div>
     <div class="section"><div class="section-head"><h2>Ví chi tiêu</h2></div>
-      <div class="card list wsort">${SPEND_WALLETS().map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}</div>`).join('')}</div>
+      <div class="card list wsort">${SPEND_WALLETS().map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}${heldSubRows(w)}</div>`).join('')}</div>
       <p class="hint-line">Giữ ☰ rồi kéo để đổi thứ tự. Ví trên cùng được chọn sẵn khi thêm giao dịch.</p></div>
     <div class="section"><div class="section-head"><h2>Ví tiết kiệm</h2><button class="link" data-act="sub" data-r="goals">Mục tiêu</button></div>
       <div class="card list wsort">${savings || '<div class="empty">Chưa có ví tiết kiệm</div>'}</div></div>
+    ${HELD_WALLETS().some((w) => !hostOf(w)) ? `<div class="section"><div class="section-head"><h2>Ví giữ hộ</h2></div>
+      <div class="card list wsort">${HELD_WALLETS().filter((w) => !hostOf(w)).map((w) => `<div class="wgroup" data-id="${w.id}">${walletRow(w)}</div>`).join('')}</div></div>` : ''}
+    ${HELD_WALLETS().length ? `<p class="hint-line">🤲 Tiền cầm hộ là tiền của người khác: không tính vào tài sản và Thu/Chi. Chuyển từ ví của bạn vào khoản cầm hộ tính là một khoản chi.</p>` : ''}
     <div class="btn-row" style="margin-top:14px">
       <button class="btn secondary" data-act="wallet-new">+ Thêm ví</button>
       <button class="btn" data-act="add" data-type="transfer">⇄ Chuyển tiền</button>
@@ -788,7 +815,7 @@ function renderSheet(animate) {
 // --- Add / edit transaction ---
 // Ví mặc định: ưu tiên id quen thuộc, không có thì lấy ví chi tiêu đầu tiên
 function defWallet(kind) {
-  const spend = WALLETS.filter((w) => w.kind !== 'saving');
+  const spend = SPEND_WALLETS();
   const pick = kind === 'bank'
     ? WALLETS.find((w) => w.id === 'bank') || spend.find((w) => w.currency === 'VND' && w.id !== 'cash')
     : WALLETS.find((w) => w.id === 'cash') || spend.find((w) => w.currency === 'VND');
@@ -859,11 +886,13 @@ function sheetAdd() {
       <div class="field-label">Sang ví</div><div class="chips wallet-chips">${walletChips('to')}</div>
       ${curOf(f.wallet) !== curOf(f.to) && f.amount ? `<p class="note-box num">Quy đổi: ${money(f.amount, curOf(f.wallet))} ≈ ${money(toVND(f.amount, f.wallet) / RATES[curOf(f.to)], curOf(f.to))}</p>` : ''}
       ${goalChipsHtml(f)}
+      ${givesHeld(f) ? `<p class="note-box">🤲 Chuyển vào ví giữ hộ tính là <b>một khoản chi</b> của bạn. Chọn danh mục:</p>
+      ${catPickHtml(f, CATEGORIES.filter((c) => c.type === 'expense'))}` : ''}
     ` : `
       <div class="field-label">Danh mục</div>
-      <div class="cat-grid">${parents.map((p) => `<button class="cat-btn ${f.parent === p.id ? 'on' : ''}" data-act="f-parent" data-id="${p.id}"><span>${p.icon}</span><span>${p.name}</span></button>`).join('')}</div>
-      ${selParent && selParent.children.length ? `<div class="chips sub-chips">${selParent.children.map((c) => `<button class="chip accent ${f.cat === c.id ? 'on' : ''}" data-act="f-cat" data-id="${c.id}">${c.icon ? c.icon + ' ' : ''}${c.name}</button>`).join('')}</div>` : ''}
+      ${catPickHtml(f, parents)}
       <div class="field-label">Ví</div><div class="chips wallet-chips">${walletChips('wallet')}</div>
+      ${isHeld(f.wallet) ? `<p class="note-box">🤲 Ví giữ hộ: khoản này chỉ đổi số dư ví, không tính vào Thu/Chi và ngân sách của bạn.</p>` : ''}
       ${f.goal && f.type === 'expense' ? `<p class="note-box">Trừ vào mục tiêu ${goalOf(f.goal).icon} ${esc(goalOf(f.goal).name)}</p>` : ''}
     `}
 
@@ -875,11 +904,18 @@ function sheetAdd() {
     <button class="btn" data-act="save">${f.editId ? 'Lưu thay đổi' : 'Lưu'}</button>`;
 }
 
+function catPickHtml(f, parents) {
+  const selParent = f.parent ? CATEGORIES.find((c) => c.id === f.parent) : null;
+  return `<div class="cat-grid">${parents.map((p) => `<button class="cat-btn ${f.parent === p.id ? 'on' : ''}" data-act="f-parent" data-id="${p.id}"><span>${p.icon}</span><span>${p.name}</span></button>`).join('')}</div>
+      ${selParent && selParent.children.length ? `<div class="chips sub-chips">${selParent.children.map((c) => `<button class="chip accent ${f.cat === c.id ? 'on' : ''}" data-act="f-cat" data-id="${c.id}">${c.icon ? c.icon + ' ' : ''}${c.name}</button>`).join('')}</div>` : ''}`;
+}
 function saveForm() {
   const f = S.form;
   if (!f.amount || f.amount <= 0) return toast('Nhập số tiền trước nhé');
+  const give = givesHeld(f);
   if (f.type === 'transfer') {
     if (f.wallet === f.to) return toast('Ví gửi và ví nhận phải khác nhau');
+    if (give && (!f.cat || cat(f.cat).parent?.type !== 'expense')) return toast('Chọn danh mục chi');
   } else if (!f.cat) return toast('Chọn danh mục');
 
   const tg = transferGoalWallet(f);
@@ -892,7 +928,9 @@ function saveForm() {
     const avail = goalSaved(goalOf(goal)) + back;
     if (f.amount > avail) return toast(`Mục tiêu chỉ có ${vnd(avail)}`);
   }
-  const data = { date: f.date || TODAY, type: f.type, amount: f.amount, wallet: f.wallet, cat: f.type === 'transfer' ? '' : f.cat, note: f.note.trim(), to: f.type === 'transfer' ? f.to : '', goal: goal || '', goalDir: goalDir || '' };
+  const data = give
+    ? { date: f.date || TODAY, type: 'expense', amount: f.amount, wallet: f.wallet, cat: f.cat, note: f.note.trim(), to: f.to, goal: '', goalDir: '' }
+    : { date: f.date || TODAY, type: f.type, amount: f.amount, wallet: f.wallet, cat: f.type === 'transfer' ? '' : f.cat, note: f.note.trim(), to: f.type === 'transfer' ? f.to : '', goal: goal || '', goalDir: goalDir || '' };
   const prev = f.editId ? TX.find((t) => t.id === f.editId) : null;
   saveRow('Transactions', { ...(prev || {}), ...data, id: f.editId || uid() });
   closeSheet();
@@ -939,12 +977,13 @@ function sheetTx() {
     <div class="card list kv">
       <div><span>Loại</span><span>${isT ? 'Chuyển ví' : t.type === 'income' ? 'Thu' : 'Chi'}</span></div>
       ${isT ? `<div><span>Từ → sang</span><span>${w.name} → ${walletOf(t.to).name}</span></div>`
-        : `<div><span>Danh mục</span><span>${c.parent ? c.parent.name : ''}${c.child ? ' › ' + c.child.name : ''}</span></div><div><span>Ví</span><span>${w.icon} ${w.name}</span></div>`}
+        : `<div><span>Danh mục</span><span>${c.parent ? c.parent.name : ''}${c.child ? ' › ' + c.child.name : ''}</span></div><div><span>Ví</span><span>${w.icon} ${w.name}${t.to ? ' → ' + walletOf(t.to).icon + ' ' + walletOf(t.to).name : ''}</span></div>`}
       <div><span>Ngày</span><span>${dayLabel(t.date)}${t.date !== TODAY && t.date !== addDays(TODAY, -1) ? '' : ' · ' + dm(t.date)}</span></div>
       ${goalOf(t.goal) ? `<div><span>Mục tiêu</span><span>${goalOf(t.goal).icon} ${esc(goalOf(t.goal).name)} · ${t.goalDir === 'in' ? 'góp vào' : 'rút ra'}</span></div>` : ''}
       <div><span>Ghi chú</span><span>${esc(t.note) || '—'}</span></div>
       <div><span>Trạng thái</span><span>${isPending(t.id) ? '<span class="tag warn">Chờ đồng bộ</span>' : '<span class="tag ok">Đã lưu vào Sheet</span>'}</span></div>
     </div>
+    ${!counts(t) && t.type !== 'transfer' ? '<p class="note-box">🤲 Khoản trong ví giữ hộ: không tính vào Thu/Chi và ngân sách của bạn.</p>' : t.type === 'expense' && t.to ? '<p class="note-box">🤲 Chuyển vào ví giữ hộ, tính là khoản chi của bạn.</p>' : ''}
     <div class="btn-row" style="margin-top:16px">
       <button class="btn danger" data-act="tx-del" data-id="${t.id}">${S.sheet.confirmDel ? 'Chạm lần nữa để xóa' : 'Xóa'}</button>
       <button class="btn" data-act="tx-edit" data-id="${t.id}">Sửa</button>
@@ -965,7 +1004,7 @@ function sheetAmount() {
 // --- Chi tiết một danh mục: tiền đã chi trong tháng đến từ đâu ---
 function sheetCatDetail() {
   const s = S.sheet, p = CATEGORIES.find((c) => c.id === s.cat), m = TODAY.slice(0, 7);
-  const items = inMonth(m).filter((t) => t.type === 'expense' && parentId(t.cat) === p.id)
+  const items = inMonth(m).filter((t) => t.type === 'expense' && counts(t) && parentId(t.cat) === p.id)
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   const spent = items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0), limit = budgetOf(p.id);
   // Liệt kê mọi mục con (kể cả chưa chi = 0 ₫), mục đã chi xếp trước.
@@ -1069,17 +1108,20 @@ function walletForm(w, preset = {}) {
   const used = w && (TX.some((t) => t.wallet === w.id || t.to === w.id));
   openForm({
     title: w ? `Sửa ví ${w.name}` : 'Thêm ví',
-    values: w ? { name: w.name, icon: w.icon, currency: w.currency, kind: w.kind || 'spend', current: cur } : { icon: '👛', currency: 'VND', kind: 'spend', current: 0, ...preset },
+    values: w ? { name: w.name, icon: w.icon, currency: w.currency, kind: kindHeld(w.kind) ? 'held' : w.kind || 'spend', host: hostOf(w), current: cur } : { icon: '👛', currency: 'VND', kind: 'spend', host: '', current: 0, ...preset },
     fields: [
       { key: 'name', label: 'Tên ví', ph: 'Ví dụ: Techcombank' },
       { key: 'icon', label: 'Biểu tượng (emoji)', max: 4 },
-      { key: 'kind', label: 'Loại ví', type: 'chips', options: () => [{ v: 'spend', l: 'Chi tiêu' }, { v: 'saving', l: '🐷 Tiết kiệm' }] },
-      { key: 'currency', label: 'Tiền tệ', type: 'chips', options: () => [{ v: 'VND', l: 'VNĐ' }, { v: 'USD', l: 'USD' }], show: () => !used },
+      { key: 'kind', label: 'Loại ví', type: 'chips', options: () => [{ v: 'spend', l: 'Chi tiêu' }, { v: 'saving', l: '🐷 Tiết kiệm' }, { v: 'held', l: '🤲 Giữ hộ' }] },
+      { key: 'host', label: 'Tiền này nằm ở đâu', type: 'chips', show: (v) => v.kind === 'held', options: () => [{ v: '', l: '👛 Ví riêng' }, ...WALLETS.filter((x) => !kindHeld(x.kind) && x.id !== w?.id).map((x) => ({ v: x.id, l: `${x.icon} Trong ${esc(x.name)}` }))] },
+      { key: 'currency', label: 'Tiền tệ', type: 'chips', options: () => [{ v: 'VND', l: 'VNĐ' }, { v: 'USD', l: 'USD' }], show: (v) => !used && !(v.kind === 'held' && v.host) },
       { key: 'current', label: 'Số dư hiện tại', type: 'money', zero: true, hint: w ? 'Sửa số này để khớp với số dư thật, app tự điều chỉnh số dư ban đầu.' : 'Số tiền đang có trong ví lúc bắt đầu dùng app.' },
     ],
     onSave: (v) => {
       if (!v.name?.trim()) return 'Nhập tên ví';
-      const kind = v.kind === 'saving' ? 'saving' : 'spend';
+      if (w && hostedIn(w.id).length && v.kind === 'held') return 'Ví đang chứa khoản cầm hộ, không đổi thành ví giữ hộ được';
+      const kind = v.kind === 'held' ? (v.host ? 'held:' + v.host : 'held') : v.kind === 'saving' ? 'saving' : 'spend';
+      if (v.kind === 'held' && v.host) v.currency = walletOf(v.host).currency; // khoản cầm hộ dùng tiền tệ của ví chứa nó
       if (w) {
         const initial = w.initial + (Number(v.current) || 0) - cur;
         saveRow('Wallets', { ...w, name: v.name.trim(), icon: v.icon || '👛', currency: v.currency, kind, initial });
@@ -1088,6 +1130,7 @@ function walletForm(w, preset = {}) {
       }
     },
     onDelete: w ? () => {
+      if (hostedIn(w.id).length) return 'Ví đang chứa khoản cầm hộ, xóa hoặc chuyển khoản đó trước';
       if (used || GOALS.some((g) => g.wallet === w.id) || RECURRING.some((r) => r.wallet === w.id || r.to === w.id)) return 'Ví đang có giao dịch/mục tiêu, không xóa được';
       removeRow('Wallets', w.id);
     } : null,
@@ -1453,7 +1496,7 @@ const ACT = {
   tx: (d) => openSheet({ kind: 'tx', id: d.id }),
   'tx-edit': (d) => {
     const t = TX.find((x) => x.id === d.id);
-    openAdd(t.type, { amount: t.amount, cat: t.cat || null, parent: t.cat ? parentId(t.cat) : null, wallet: t.wallet, to: t.to || defWallet('cash'), goal: t.goal || null, date: t.date, note: t.note, editId: t.id });
+    openAdd(t.type === 'expense' && t.to ? 'transfer' : t.type, { amount: t.amount, cat: t.cat || null, parent: t.cat ? parentId(t.cat) : null, wallet: t.wallet, to: t.to || defWallet('cash'), goal: t.goal || null, date: t.date, note: t.note, editId: t.id });
   },
   'tx-del': (d) => {
     if (!S.sheet.confirmDel) { S.sheet.confirmDel = true; return renderSheet(false); }
@@ -1941,9 +1984,9 @@ document.addEventListener('pointerdown', (e) => {
     const ids = items.map((x) => x.dataset.id);
     ids.splice(to, 0, ids.splice(from, 1)[0]);
     const group = new Set(ids);
-    const others = WALLETS.filter((w) => !group.has(w.id)).map((w) => w.id);
-    const isSpend = !isSaving(ids[0]);
-    const all = isSpend ? [...ids, ...others] : [...others, ...ids];
+    const kindOf = (id) => isHeld(id) ? 'held' : isSaving(id) ? 'saving' : 'spend';
+    const g = kindOf(ids[0]);
+    const all = ['spend', 'saving', 'held'].flatMap((k) => k === g ? ids : ORDERED_WALLETS().filter((w) => kindOf(w.id) === k && !group.has(w.id)).map((w) => w.id));
     all.forEach((id, i) => { const w = walletOf(id); if (w && Number(w.order) !== i + 1) saveRow('Wallets', { ...w, order: i + 1 }); });
     render();
     toast('Đã lưu thứ tự ví');
