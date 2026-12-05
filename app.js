@@ -405,17 +405,6 @@ function viewHome() {
   const recent = [...TX].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id, undefined, { numeric: true })).slice(0, 5).map(txRow).join('');
 
   return `
-    <section class="hero">
-      <div class="hero-label">${monthLabel(m)} · Thu − Chi</div>
-      <div class="hero-amount num">${t.net >= 0 ? '' : '−'}${vnd(Math.abs(t.net))}</div>
-      <div class="hero-row">
-        <div class="hero-stat"><small>Thu</small><b class="num">+${short(t.inc)}</b></div>
-        <div class="hero-stat"><small>Chi</small><b class="num">−${short(t.exp)}</b></div>
-      </div>
-      <div class="hero-bar"><i style="width:${pct}%"></i></div>
-      <div class="hero-note num">Đã chi ${Math.round(pct)}% ngân sách · ${left >= 0 ? `còn ${short(left)} cho ${daysLeft} ngày (≈ ${short(left / daysLeft)}/ngày)` : `vượt ${short(-left)}`}</div>
-    </section>
-
     <section class="section">
       <div class="section-head"><h2>Ví · tổng ${short(netWorth())}</h2><button class="link" data-act="sub" data-r="wallets">Chi tiết</button></div>
       <div class="stat-grid">
