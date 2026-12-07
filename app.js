@@ -1315,57 +1315,53 @@ function sheetCatMove() {
     <button class="btn danger" style="margin-top:16px" data-act="cm-save" ${s.target ? '' : 'disabled'}>Chuyển ${what} và xóa</button>`;
 }
 
-// --- Budget editor: lấy bù / trả dư cho nhiều danh mục, sửa được số từng mục ---
-// S.sheet.offsets = {catId: số tiền chuyển (dương)}; S.sheet.manual = [catId đã tự sửa số]
-// S.sheet.dir = 'take' (lấy từ các mục sang mục này) | 'give' (trả từ mục này về các mục)
+// --- Budget editor: bù trừ với nhiều danh mục, mỗi mục tăng hoặc giảm tùy ý ---
+// S.sheet.offsets = {catId: mức thay đổi của mục đó (âm = bớt, dương = thêm)}; S.sheet.manual = [catId đã tự chỉnh]
+// Hạn mức mục đang sửa = hạn mức cũ − tổng thay đổi các mục (tổng ngân sách giữ nguyên)
 const OFF_STEP = 100000;
 function budgetDelta() { return S.sheet.value - budgetOf(S.sheet.cat); }
 function offsetIds() { return Object.keys(S.sheet.offsets || {}); }
-function offSign() { return S.sheet.dir === 'give' ? -1 : 1; }
 function offSum() { return offsetIds().reduce((a, id) => a + (S.sheet.offsets[id] || 0), 0); }
-// Sửa hạn mức chính → chia phần chênh cho các mục chưa tự sửa (chia đều, lấy bù thì không quá hạn mức của mục)
+// Sửa hạn mức chính → chia phần chênh cho các mục chưa tự chỉnh (chia đều; bớt thì không quá hạn mức của mục)
 function offsetSpread() {
-  const s = S.sheet, d = budgetDelta(), ids = offsetIds();
-  if (d) s.dir = d > 0 ? 'take' : 'give';
-  const need = Math.abs(d);
+  const s = S.sheet, ids = offsetIds();
   const manual = ids.filter((id) => (s.manual || []).includes(id));
-  let rest = Math.max(0, need - manual.reduce((a, id) => a + (s.offsets[id] || 0), 0));
-  let auto = ids.filter((id) => !manual.includes(id));
-  auto.forEach((id) => { s.offsets[id] = 0; });
-  const cap = (id) => s.dir === 'take' ? budgetOf(id) : Infinity;
+  const auto0 = ids.filter((id) => !manual.includes(id));
+  auto0.forEach((id) => { s.offsets[id] = 0; });
+  const target = -budgetDelta() - manual.reduce((a, id) => a + (s.offsets[id] || 0), 0);
+  const dir = Math.sign(target);
+  let rest = Math.abs(target), auto = auto0;
+  const room = (id) => dir < 0 ? budgetOf(id) + s.offsets[id] : Infinity;
   while (rest > 0 && auto.length) {
     const each = Math.ceil(rest / auto.length / 1000) * 1000;
     const next = [];
     for (const id of auto) {
-      const give = Math.max(0, Math.min(each, rest, cap(id) - s.offsets[id]));
-      s.offsets[id] += give; rest -= give;
-      if (s.offsets[id] < cap(id)) next.push(id);
+      const m = Math.max(0, Math.min(each, rest, room(id)));
+      s.offsets[id] += dir * m; rest -= m;
+      if (room(id) > 0) next.push(id);
       if (rest <= 0) break;
     }
     auto = next;
   }
 }
-// Sửa số của một mục (bàn phím hoặc −/+) → hạn mức chính tự tính lại theo tổng các mục
-function offsetSet(id, amt) {
+// Chỉnh một mục (bàn phím hoặc −/+) → hạn mức chính tự tính lại
+function offsetSet(id, change) {
   const s = S.sheet;
-  s.offsets[id] = Math.max(0, Math.round(amt) || 0);
-  if (!s.manual.includes(id)) s.manual.push(id);
-  // Các mục còn lại giữ nguyên số đang hiện
+  s.offsets[id] = Math.round(change) || 0;
   offsetIds().forEach((x) => { if (!s.manual.includes(x)) s.manual.push(x); });
-  s.value = Math.max(0, budgetOf(s.cat) + offSign() * offSum());
+  s.value = Math.max(0, budgetOf(s.cat) - offSum());
 }
 function budgetCalc() {
   const s = S.sheet, spent = spentByParent(TODAY.slice(0, 7));
-  const old = budgetOf(s.cat), newVal = s.value, delta = newVal - old, sign = offSign();
+  const old = budgetOf(s.cat), newVal = s.value, delta = newVal - old;
   const os = offsetIds().map((id) => {
     const c = CATEGORIES.find((x) => x.id === id), amt = s.offsets[id] || 0, oOld = budgetOf(id);
-    return { c, amt, oOld, oNew: oOld - sign * amt };
+    return { c, amt, oOld, oNew: oOld + amt };
   }).filter((o) => o.c);
-  const moved = os.reduce((a, o) => a + o.amt, 0);
-  const totalChange = delta - sign * moved;
+  const totalChange = delta + os.reduce((a, o) => a + o.amt, 0);
   const bad = os.find((o) => o.oNew < 0);
-  const error = bad ? `${bad.c.name} chỉ có hạn mức ${vnd(bad.oOld)}, không lấy được ${vnd(bad.amt)}` : null;
-  return { s, spent, old, newVal, delta, sign, os, moved, totalChange, error };
+  const error = bad ? `${bad.c.name} chỉ có hạn mức ${vnd(bad.oOld)}, không bớt được ${vnd(-bad.amt)}` : null;
+  return { s, spent, old, newVal, delta, os, totalChange, error };
 }
 function offsetLabel() {
   const d = budgetDelta(), n = offsetIds().length;
@@ -1375,29 +1371,26 @@ function offsetLabel() {
 function budgetPreview() {
   const r = budgetCalc();
   const p = CATEGORIES.find((c) => c.id === r.s.cat);
-  if (r.delta === 0 && !r.os.length) return '<p class="note-box">Nhập hạn mức mới, hoặc chọn danh mục rồi bấm − / + để chuyển tiền.</p>';
+  if (r.delta === 0 && !r.os.length) return '<p class="note-box">Nhập hạn mức mới, hoặc chọn danh mục rồi bấm − / + để chuyển tiền qua lại.</p>';
   const stateTag = (spent, lim) => spent > lim ? `<span class="tag over">Vượt ${short(spent - lim)}</span>` : lim && spent / lim >= 0.8 ? '<span class="tag warn">Gần hết</span>' : '<span class="tag ok">Ổn</span>';
-  // Tên + tag hạn mức mới, dòng dưới: đã dùng bao nhiêu + tình trạng
-  const nameLine = (c, a, b) => `<span class="off-title">${c.icon} ${c.name}<span class="tag gray limit-tag num">${nf.format(Math.max(0, b))}</span></span>`;
-  const usedLine = (c, b) => `<small class="num">Đã dùng ${short(r.spent[c.id] || 0)} ${b < 0 ? '' : stateTag(r.spent[c.id] || 0, b)}</small>`;
   const total = EXP_PARENTS().reduce((s, c) => s + budgetOf(c.id), 0);
-  const take = r.sign > 0;
+  // Tên + tag hạn mức mới, dòng dưới: đã dùng bao nhiêu + tình trạng
+  const nameLine = (c, b) => `<span class="off-title">${c.icon} ${c.name}<span class="tag gray limit-tag num">${nf.format(Math.max(0, b))}</span></span>`;
+  const usedLine = (c, b) => `<small class="num">Đã dùng ${short(r.spent[c.id] || 0)} ${b < 0 ? '' : stateTag(r.spent[c.id] || 0, b)}</small>`;
   const offRow = (o) => `<div class="off-row">
-      <span class="off-name">${nameLine(o.c, o.oOld, o.oNew)}${usedLine(o.c, o.oNew)}</span>
+      <span class="off-name">${nameLine(o.c, o.oNew)}${usedLine(o.c, o.oNew)}</span>
       <span class="off-ctl">
-        <button type="button" class="step" data-act="b-step" data-id="${o.c.id}" data-d="-1" aria-label="Bớt">−</button>
-        <button type="button" class="money-show off-amt ${o.amt ? (take ? 'exp' : 'inc') : 'zero'}" data-for="off-${o.c.id}"><span class="num">${o.amt ? (take ? '−' : '+') : ''}${nf.format(o.amt)}</span></button>
-        <button type="button" class="step" data-act="b-step" data-id="${o.c.id}" data-d="1" aria-label="Thêm">+</button>
+        <button type="button" class="step" data-act="b-step" data-id="${o.c.id}" data-d="-1" aria-label="Giảm ngân sách ${o.c.name}">−</button>
+        <button type="button" class="money-show off-amt ${o.amt < 0 ? 'exp' : o.amt > 0 ? 'inc' : 'zero'}" data-for="off-${o.c.id}"><span class="num">${o.amt < 0 ? '−' : o.amt > 0 ? '+' : ''}${nf.format(Math.abs(o.amt))}</span></button>
+        <button type="button" class="step" data-act="b-step" data-id="${o.c.id}" data-d="1" aria-label="Tăng ngân sách ${o.c.name}">+</button>
       </span>
-      <input id="off-${o.c.id}" class="off-input" data-id="${o.c.id}" type="hidden" value="${o.amt}">
+      <input id="off-${o.c.id}" class="off-input" data-id="${o.c.id}" type="hidden" value="${Math.abs(o.amt)}">
     </div>`;
-  const gap = Math.abs(r.delta) - r.moved;
   return `<div class="card list kv preview">
-      <div class="off-row"><span class="off-name">${nameLine(p, r.old, r.newVal)}${usedLine(p, r.newVal)}</span></div>
+      <div class="off-row"><span class="off-name">${nameLine(p, r.newVal)}${usedLine(p, r.newVal)}</span></div>
       ${r.os.map(offRow).join('')}
       <div><span>Tổng ngân sách</span><span class="num">${r.totalChange === 0 ? 'Giữ nguyên ' + short(total) : `${short(total)} → <b>${short(total + r.totalChange)}</b>`}</span></div>
     </div>
-    ${r.os.length && gap > 0 && !r.error ? `<p class="note-box">Các mục đã chọn mới ${take ? 'bù' : 'nhận'} ${short(r.moved)} / ${short(Math.abs(r.delta))}. Phần còn lại ${short(gap)} ${take ? 'làm tăng' : 'làm giảm'} tổng ngân sách.</p>` : ''}
     ${r.error ? `<p class="note-box exp">${r.error}</p>` : ''}`;
 }
 function sheetBudget() {
@@ -1406,7 +1399,6 @@ function sheetBudget() {
   const others = EXP_PARENTS().filter((c) => c.id !== s.cat);
   const on = (id) => id ? id in (s.offsets || {}) : !offsetIds().length;
   const chip = (id, label) => `<button class="chip accent ${on(id) ? 'on' : ''}" data-act="b-offset" data-id="${id}">${label}</button>`;
-  const dirChip = (v, label) => `<button class="seg-btn ${(s.dir || 'take') === v ? 'on' : ''}" data-act="b-dir" data-v="${v}">${label}</button>`;
   return `
     <div class="sheet-head"><h3>${p.icon} Ngân sách ${p.name}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     <p class="muted num" style="margin:0 0 8px;font-size:13.5px">Đã chi tháng này ${vnd(spent[s.cat] || 0)} · hạn mức hiện tại ${vnd(budgetOf(s.cat))}</p>
@@ -1417,7 +1409,6 @@ function sheetBudget() {
       ${chip('', 'Không chọn')}
       ${others.map((c) => { const left = budgetOf(c.id) - (spent[c.id] || 0); return chip(c.id, `${c.icon} ${c.name} · ${left >= 0 ? 'dư ' + short(left) : 'vượt ' + short(-left)}`); }).join('')}
     </div>
-    ${offsetIds().length ? `<div class="seg off-dir" style="grid-template-columns:1fr 1fr;margin:12px 0 0">${dirChip('take', `Lấy sang ${p.name}`)}${dirChip('give', `Trả từ ${p.name}`)}</div>` : ''}
     <div id="budget-preview" style="margin-top:14px">${budgetPreview()}</div>
     <button class="btn" data-act="budget-save">Lưu</button>`;
 }
@@ -1619,7 +1610,7 @@ const ACT = {
   },
   'bal-cut': (d) => {
     const net = balanceInfo().net, limit = budgetOf(d.cat), spent = spentByParent(TODAY.slice(0, 7))[d.cat] || 0;
-    openSheet({ kind: 'budget', cat: d.cat, value: Math.max(spent, limit + net), offsets: {}, manual: [], dir: 'take' });
+    openSheet({ kind: 'budget', cat: d.cat, value: Math.max(spent, limit + net), offsets: {}, manual: [] });
   },
   'bal-even': () => {
     const cuts = evenCut(-balanceInfo().net);
@@ -1629,7 +1620,7 @@ const ACT = {
   },
   'budget-edit': (d) => {
     const p = CATEGORIES.find((c) => c.id === d.cat);
-    openSheet({ kind: 'budget', cat: p.id, value: budgetOf(p.id), offsets: {}, manual: [], dir: 'take' });
+    openSheet({ kind: 'budget', cat: p.id, value: budgetOf(p.id), offsets: {}, manual: [] });
   },
   'goal-move': (d) => {
     const g = goalOf(d.id);
@@ -1695,23 +1686,16 @@ const ACT = {
     offsetSet(d.id, n > 0 ? Math.floor(cur / OFF_STEP) * OFF_STEP + OFF_STEP : Math.ceil(cur / OFF_STEP) * OFF_STEP - OFF_STEP);
     renderSheet(false);
   },
-  'b-dir': (d) => {
-    const s = S.sheet; s.dir = d.v;
-    s.value = Math.max(0, budgetOf(s.cat) + offSign() * offSum());
-    renderSheet(false);
-  },
   'budget-save': () => {
     const r = budgetCalc();
-    if (r.delta === 0) return closeSheet();
+    const used = r.os.filter((o) => o.amt);
+    if (r.delta === 0 && !used.length) return closeSheet();
     if (r.error) return toast(r.error);
-    saveRow('Budgets', { cat: S.sheet.cat, amount: r.newVal });
-    const used = r.os.filter((o) => o.amt > 0);
+    if (r.delta) saveRow('Budgets', { cat: S.sheet.cat, amount: r.newVal });
     used.forEach((o) => saveRow('Budgets', { cat: o.c.id, amount: o.oNew }));
     closeSheet(); render();
     const n = overBudgetList().length;
-    const names = used.length === 1 ? used[0].c.name : `${used.length} danh mục`;
-    toast(used.length ? `Đã chuyển ${short(r.moved)} ${r.delta > 0 ? 'từ' : 'về'} ${names}` + (n ? ` · còn ${n} mục vượt` : ' · không còn mục nào vượt')
-      : 'Đã cập nhật ngân sách' + (n ? ` · còn ${n} mục vượt` : ''));
+    toast(`Đã cập nhật ${used.length + (r.delta ? 1 : 0)} ngân sách` + (n ? ` · còn ${n} mục vượt` : ' · không còn mục nào vượt'));
   },
   'rec-now': (d) => {
     const r = RECURRING.find((x) => x.id === d.id);
@@ -1860,7 +1844,7 @@ function calcCur(el) {
 function calcTitle(el) {
   if (el.id === 'f-amount') return { expense: 'Số tiền chi', income: 'Số tiền thu', transfer: 'Số tiền chuyển' }[S.form.type] || 'Số tiền';
   if (el.classList.contains('ff-input')) return S.sheet.fields.find((f) => f.key === el.dataset.k)?.label || 'Số tiền';
-  if (el.classList.contains('off-input')) { const c = CATEGORIES.find((x) => x.id === el.dataset.id); return `${offSign() > 0 ? 'Lấy từ' : 'Trả về'} ${c?.name || ''}`; }
+  if (el.classList.contains('off-input')) { const c = CATEGORIES.find((x) => x.id === el.dataset.id); return `${S.sheet.editSign > 0 ? 'Tăng' : 'Giảm'} ngân sách ${c?.name || ''}`; }
   return { budget: 'Ngân sách tháng', goal: 'Số tiền' }[S.sheet?.kind] || 'Số tiền';
 }
 function calcEval(expr) {
@@ -1956,8 +1940,9 @@ function calcOpen(el) {
   if (!CALC.el) calcBuild();
   document.activeElement?.blur?.();
   CALC.tid = el.id;
+  if (el.classList.contains('off-input')) S.sheet.editSign = (S.sheet.offsets[el.dataset.id] || 0) > 0 ? 1 : -1;
   CALC.cur = calcCur(el);
-  const v = el.id === 'f-amount' ? S.form.amount : el.id === 'amt-input' ? S.sheet?.value : el.classList.contains('off-input') ? S.sheet?.offsets?.[el.dataset.id] : S.sheet?.values?.[el.dataset.k];
+  const v = el.id === 'f-amount' ? S.form.amount : el.id === 'amt-input' ? S.sheet?.value : el.classList.contains('off-input') ? Math.abs(S.sheet?.offsets?.[el.dataset.id] || 0) : S.sheet?.values?.[el.dataset.k];
   CALC.expr = CALC.orig = Number(v) ? String(Number(v)) : '';
   $('#ae-title').textContent = calcTitle(el);
   $('#ae-cur').textContent = CALC.cur === 'VND' ? '₫' : '$';
@@ -2006,7 +1991,7 @@ document.addEventListener('input', (e) => {
     if (S.sheet.kind === 'budget') { S.sheet.manual = []; offsetSpread(); refreshBudget(); }
     if (S.sheet.kind === 'goal') $('#goal-preview').innerHTML = goalPreview();
   } else if (el.classList.contains('off-input')) {
-    offsetSet(el.dataset.id, Number(el.value)); refreshBudget();
+    offsetSet(el.dataset.id, (S.sheet.editSign || -1) * (Number(el.value) || 0)); refreshBudget();
   } else if (el.classList.contains('ff-input')) {
     const k = el.dataset.k, fd = S.sheet.fields.find((x) => x.key === k);
     if (fd.type === 'money') {
