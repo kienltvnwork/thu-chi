@@ -370,7 +370,7 @@ function budgetRow(pid, spent, limit) {
   return `<div class="budget-row" role="button" tabindex="0" data-act="budget-detail" data-cat="${pid}">
     <div class="budget-top"><span class="ico">${p.icon}</span><span class="budget-name">${p.name}${limit > 0 ? `<span class="tag gray limit-tag num">${nf.format(Math.round(limit))}</span>` : ''}</span>${tag}<button class="edit-btn" data-act="budget-edit" data-cat="${pid}">Sửa</button></div>
     <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
-    <div class="budget-meta num"><span>Đã chi ${vnd(spent)}</span><span>${limit - spent >= 0 ? 'Còn ' + vnd(limit - spent) : 'Hạn mức ' + vnd(limit)}</span></div>
+    <div class="budget-meta num"><span>Đã chi ${vnd(spent)}</span>${limit - spent >= 0 ? `<span class="left">Còn ${vnd(limit - spent)}</span>` : `<span>Hạn mức ${vnd(limit)}</span>`}</div>
   </div>`;
 }
 
