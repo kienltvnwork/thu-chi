@@ -596,7 +596,7 @@ const DRAG_ICON = '<span class="drag-h" aria-label="Kéo để đổi thứ tự
 function heldSubRows(w) {
   const hs = hostedIn(w.id);
   if (!hs.length) return '';
-  return `<div class="row sub-row"><span class="mini-ico">👤</span><span class="row-main">Của bạn</span><span class="num">${money(balance(w.id), w.currency)}</span></div>`
+  return `<button class="row sub-row held-sub" data-act="wallet-own" data-id="${w.id}"><span class="mini-ico">👤</span><span class="row-main">Của bạn</span><span class="num">${money(balance(w.id), w.currency)}</span></button>`
     + hs.map((h) => `<button class="row sub-row held-sub" data-act="wallet-edit" data-id="${h.id}"><span class="mini-ico">${h.icon}</span><span class="row-main">${esc(h.name)} <span class="tag held-tag">cầm hộ</span></span><span class="num">${money(balance(h.id), w.currency)}</span></button>`).join('');
 }
 function viewWallets() {
@@ -1092,8 +1092,20 @@ function sheetForm() {
 const leafCats = (type) => CATEGORIES.filter((c) => c.type === type).flatMap((p) => p.children.length ? p.children.map((c) => ({ v: c.id, l: `${c.icon || p.icon} ${esc(c.name)}` })) : [{ v: p.id, l: `${p.icon} ${esc(p.name)}` }]);
 const walletOpts = (filter = () => true) => () => ORDERED_WALLETS().filter(filter).map((w) => ({ v: w.id, l: `${w.icon} ${esc(w.name)}` }));
 
+// Chỉ sửa phần của mình trong ví có chứa tiền cầm hộ
+function walletOwnForm(w) {
+  const cur = balance(w.id), held = physBalance(w.id) - cur;
+  openForm({
+    title: `Của bạn trong ${w.name}`,
+    values: { currency: w.currency, current: cur },
+    fields: [{ key: 'current', label: 'Số tiền của bạn', type: 'money', zero: true, signed: true, hint: `Chỉ sửa phần của bạn. Tiền cầm hộ (${money(held, w.currency)}) giữ nguyên, tổng ${esc(w.name)} thay đổi theo.` }],
+    onSave: (v) => { saveRow('Wallets', { ...w, initial: w.initial + (Number(v.current) || 0) - cur }); },
+  });
+}
 function walletForm(w, preset = {}) {
-  const cur = w ? balance(w.id) : 0;
+  // Ví chứa tiền cầm hộ: số dư ở đây là cả ví; tiền cầm hộ giữ nguyên, phần chênh tính vào phần của mình
+  const hosted = w ? hostedIn(w.id) : [];
+  const cur = w ? (hosted.length ? physBalance(w.id) : balance(w.id)) : 0;
   const used = w && (TX.some((t) => t.wallet === w.id || t.to === w.id));
   openForm({
     title: w ? `Sửa ví ${w.name}` : 'Thêm ví',
@@ -1104,7 +1116,7 @@ function walletForm(w, preset = {}) {
       { key: 'kind', label: 'Loại ví', type: 'chips', options: () => [{ v: 'spend', l: 'Chi tiêu' }, { v: 'saving', l: '🐷 Tiết kiệm' }, { v: 'held', l: '🤲 Giữ hộ' }] },
       { key: 'host', label: 'Tiền này nằm ở đâu', type: 'chips', show: (v) => v.kind === 'held', options: () => [{ v: '', l: '👛 Ví riêng' }, ...WALLETS.filter((x) => !kindHeld(x.kind) && x.id !== w?.id).map((x) => ({ v: x.id, l: `${x.icon} Trong ${esc(x.name)}` }))] },
       { key: 'currency', label: 'Tiền tệ', type: 'chips', options: () => [{ v: 'VND', l: 'VNĐ' }, { v: 'USD', l: 'USD' }], show: (v) => !used && !(v.kind === 'held' && v.host) },
-      { key: 'current', label: 'Số dư hiện tại', type: 'money', zero: true, hint: w ? 'Sửa số này để khớp với số dư thật, app tự điều chỉnh số dư ban đầu.' : 'Số tiền đang có trong ví lúc bắt đầu dùng app.' },
+      { key: 'current', label: hosted.length ? `Số dư hiện tại (cả ví)` : 'Số dư hiện tại', type: 'money', zero: true, signed: true, hint: hosted.length ? `Tổng tiền thật trong ví, gồm cả tiền cầm hộ (${money(cur - balance(w.id), w.currency)}). Tiền cầm hộ giữ nguyên, phần "Của bạn" tự tính lại.` : w ? 'Sửa số này để khớp với số dư thật, app tự điều chỉnh số dư ban đầu.' : 'Số tiền đang có trong ví lúc bắt đầu dùng app.' },
     ],
     onSave: (v) => {
       if (!v.name?.trim()) return 'Nhập tên ví';
@@ -1732,6 +1744,7 @@ const ACT = {
   },
   'wallet-new': (d) => walletForm(null, d.kind ? { kind: d.kind, icon: '🐷' } : {}),
   'wallet-edit': (d) => walletForm(walletOf(d.id)),
+  'wallet-own': (d) => walletOwnForm(walletOf(d.id)),
   'goal-new': () => goalForm(null),
   'goal-edit': (d) => goalForm(goalOf(d.id)),
   'rec-new': () => recForm(null),
@@ -1851,6 +1864,7 @@ function calcEval(expr) {
   const toks = expr.match(/\d+(?:\.\d*)?|\.\d+|[+−×÷]/g) || [];
   while (toks.length && CALC_OPS.includes(toks[toks.length - 1])) toks.pop();
   if (!toks.length) return null;
+  if (toks[0] === '−') toks.unshift('0'); // số âm
   const terms = []; let cur = parseFloat(toks[0]) || 0, sign = 1;
   for (let i = 1; i < toks.length; i += 2) {
     const op = toks[i], v = parseFloat(toks[i + 1]) || 0;
@@ -1871,7 +1885,8 @@ function calcPretty(expr, cur) {
   return (expr.match(/\d+(?:\.\d*)?|\.\d*|[+−×÷]/g) || []).map((t) => CALC_OPS.includes(t) ? ` ${t} ` : calcFmtNum(t, cur)).join('');
 }
 function calcTarget() { return CALC.tid ? document.getElementById(CALC.tid) : null; }
-function calcResult() { const r = calcEval(CALC.expr); return r === null ? null : calcRound(Math.max(0, r), CALC.cur); }
+function calcResult() { const r = calcEval(CALC.expr); return r === null ? null : calcRound(CALC.signed ? r : Math.max(0, r), CALC.cur); }
+const calcExpr = (n) => String(n).replace('-', '−');
 function syncMoneyShow(el) {
   if (el.classList.contains('off-input')) return; // ô bù ngân sách tự vẽ lại
   const b = document.querySelector(`.money-show[data-for="${el.id}"] .num`);
@@ -1888,7 +1903,7 @@ function calcPush() {
   syncMoneyShow(el);
   const hasOp = /[+−×÷]/.test(CALC.expr.slice(1));
   // Số lớn: đang gõ biểu thức thì hiện biểu thức, xong thì hiện kết quả
-  $('#ae-val').textContent = CALC.expr ? (hasOp ? calcPretty(CALC.expr, CALC.cur) : calcFmtNum(CALC.expr, CALC.cur)) : '0';
+  $('#ae-val').textContent = CALC.expr ? (hasOp ? calcPretty(CALC.expr, CALC.cur) : CALC.expr[0] === '−' ? '−' + calcFmtNum(CALC.expr.slice(1), CALC.cur) : calcFmtNum(CALC.expr, CALC.cur)) : '0';
   $('#ae-val').classList.toggle('long', $('#ae-val').textContent.length > 11);
   $('#ae-res').textContent = hasOp && r !== null ? '= ' + money(r, CALC.cur) : '';
 }
@@ -1899,10 +1914,10 @@ function calcKey(k) {
   else if (k === 'back') { CALC.expr = CALC.orig; calcPush(); return calcClose(); }
   else if (k === 'ok') {
     const r = calcResult();
-    CALC.expr = r === null ? '' : String(r);
+    CALC.expr = r === null ? '' : calcExpr(r);
     calcPush(); return calcClose();
   } else if (CALC_OPS.includes(k)) {
-    if (!e) return;
+    if (!e || e === '−') { if (k === '−' && CALC.signed) { CALC.expr = '−'; calcPush(); } return; }
     CALC.expr = CALC_OPS.includes(last) ? e.slice(0, -1) + k : e + k;
   } else if (k === '.') {
     if (num.includes('.')) return;
@@ -1943,7 +1958,8 @@ function calcOpen(el) {
   if (el.classList.contains('off-input')) S.sheet.editSign = (S.sheet.offsets[el.dataset.id] || 0) > 0 ? 1 : -1;
   CALC.cur = calcCur(el);
   const v = el.id === 'f-amount' ? S.form.amount : el.id === 'amt-input' ? S.sheet?.value : el.classList.contains('off-input') ? Math.abs(S.sheet?.offsets?.[el.dataset.id] || 0) : S.sheet?.values?.[el.dataset.k];
-  CALC.expr = CALC.orig = Number(v) ? String(Number(v)) : '';
+  CALC.signed = !!S.sheet?.fields?.find((f) => f.key === el.dataset.k)?.signed;
+  CALC.expr = CALC.orig = Number(v) ? calcExpr(Number(v)) : '';
   $('#ae-title').textContent = calcTitle(el);
   $('#ae-cur').textContent = CALC.cur === 'VND' ? '₫' : '$';
   const tone = el.id === 'f-amount' ? S.form.type : '';
@@ -1995,8 +2011,9 @@ document.addEventListener('input', (e) => {
   } else if (el.classList.contains('ff-input')) {
     const k = el.dataset.k, fd = S.sheet.fields.find((x) => x.key === k);
     if (fd.type === 'money') {
-      if (S.sheet.values.currency === 'USD') S.sheet.values[k] = parseTyped(el.value, 'USD');
-      else { S.sheet.values[k] = parseTyped(el.value, 'VND'); el.value = el.value.trim() === '' ? '' : nf.format(S.sheet.values[k]); }
+      const sign = fd.signed && /^\s*[-−]/.test(el.value) ? -1 : 1;
+      if (S.sheet.values.currency === 'USD') S.sheet.values[k] = sign * parseTyped(el.value, 'USD');
+      else { S.sheet.values[k] = sign * parseTyped(el.value, 'VND'); el.value = el.value.trim() === '' ? '' : nf.format(S.sheet.values[k]); }
     } else if (fd.type === 'number') S.sheet.values[k] = el.value.replace(/\D/g, '');
     else S.sheet.values[k] = el.value;
   } else if (el.id === 'f-note') S.form.note = el.value;
