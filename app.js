@@ -1082,18 +1082,22 @@ function sheetCatDetail() {
   // Liệt kê mọi mục con (kể cả chưa chi = 0 ₫), mục đã chi xếp trước.
   const byChild = {};
   for (const t of items) { const k = cat(t.cat).child?.id || ''; byChild[k] = (byChild[k] || 0) + toVND(t.amount, t.wallet); }
-  const parts = p.children.map((c) => ({ n: c.name, icon: c.icon || p.icon, v: byChild[c.id] || 0 }));
-  if (byChild['']) parts.push({ n: 'Chung', icon: p.icon, v: byChild[''] });
+  const parts = p.children.map((c) => ({ id: c.id, n: c.name, icon: c.icon || p.icon, v: byChild[c.id] || 0 }));
+  if (byChild['']) parts.push({ id: '_', n: 'Chung', icon: p.icon, v: byChild[''] });
   parts.sort((a, b) => b.v - a.v);
-  const split = parts.length > 1 ? `<div class="card list">${parts.map((x) => `<div class="row${x.v ? '' : ' zero'}"><span class="split-ico">${x.icon}</span><span class="row-main"><div class="row-title">${esc(x.n)}</div></span><span class="row-end num">${vnd(x.v)}</span></div>`).join('')}</div>` : '';
+  // Chạm một mục con để chỉ xem giao dịch của mục đó, chạm lại để bỏ lọc
+  const pick = parts.length > 1 ? parts.find((x) => x.id === s.child) : null;
+  const shown = pick ? items.filter((t) => (cat(t.cat).child?.id || '_') === pick.id) : items;
+  const split = parts.length > 1 ? `<div class="card list">${parts.map((x) => `<button class="row split-row${x.v ? '' : ' zero'}${pick === x ? ' on' : ''}" data-act="cd-filter" data-id="${x.id}" aria-pressed="${pick === x}"><span class="split-ico">${x.icon}</span><span class="row-main"><div class="row-title">${esc(x.n)}</div></span><span class="row-end num">${vnd(x.v)}</span></button>`).join('')}</div>` : '';
   const groups = {};
-  for (const t of items) (groups[t.date] ||= []).push(t);
-  const list = items.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num exp">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
-      <div class="card list">${g.map(txRow).join('')}</div>`).join('') : `<div class="empty"><div>🧾</div>Chưa có khoản chi nào trong tháng</div>`;
+  for (const t of shown) (groups[t.date] ||= []).push(t);
+  const list = shown.length ? Object.entries(groups).map(([d, g]) => `<div class="day-head"><span>${dayLabel(d)}</span><span class="num exp">−${vnd(g.reduce((x, t) => x + toVND(t.amount, t.wallet), 0))}</span></div>
+      <div class="card list">${g.map(txRow).join('')}</div>`).join('') : `<div class="empty"><div>🧾</div>Chưa có khoản ${pick ? `“${esc(pick.n)}”` : 'chi'} nào trong tháng</div>`;
   return `
     <div class="sheet-head"><h3>${p.icon} ${esc(p.name)}</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
     <p class="muted num" style="margin:0 0 12px;font-size:13.5px">${monthLabel(m)} · đã chi ${vnd(spent)} / ${vnd(limit)} · ${items.length} giao dịch</p>
     ${split}
+    ${pick ? `<div class="cd-bar"><span>${pick.icon} ${esc(pick.n)} · ${shown.length} giao dịch</span><button data-act="cd-filter" data-id="">Xem tất cả</button></div>` : ''}
     ${list}
     <button class="btn" style="margin-top:14px" data-act="budget-edit" data-cat="${p.id}">Sửa ngân sách</button>`;
 }
@@ -1564,6 +1568,7 @@ const ACT = {
   month: (d) => { S.month = shiftMonth(S.month, Number(d.dir)); render(); },
   filter: (d) => { S.filter = d.f; $('#txlist').innerHTML = txListHtml(); document.querySelectorAll('[data-act="filter"]').forEach((c) => c.classList.toggle('on', c.dataset.f === d.f)); },
   'debt-tab': (d) => { S.debtTab = d.t; render(); },
+  'cd-filter': (d) => { S.sheet.child = d.id && d.id !== S.sheet.child ? d.id : null; renderSheet(false); },
   'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat }),
   balance: () => openSheet({ kind: 'balance' }),
   'bal-goal': (d) => {
