@@ -911,12 +911,18 @@ function noteMatches(q) {
 }
 function noteRender() {
   const q = NOTE.el.querySelector('input').value;
-  NOTE.list = noteMatches(q);
+  // Đã gõ sẵn số tiền: dưới mỗi khoản cũ thêm một dòng y hệt nhưng giữ số vừa gõ ("giá mới")
+  const f = S.form, typed = !f.editId && f.amount > 0 && !f.suggested;
+  NOTE.list = noteMatches(q).flatMap((x) => {
+    const isMove = x.t.type === 'transfer' || !!x.t.to, sameCur = curOf(x.t.wallet) === curOf(f.wallet);
+    if (!typed || (isMove && !sameCur) || (sameCur && x.t.amount === f.amount)) return [x];
+    return [x, { ...x, keep: true, wid: isMove || (!f.walletSet && sameCur) ? x.t.wallet : f.wallet }];
+  });
   NOTE.el.querySelector('.ne-list').innerHTML = NOTE.list.length
     ? `<div class="field-label">${q.trim() ? 'Đã từng điền' : 'Gần đây'}</div><div class="card list">${NOTE.list.map((x, i) => {
-      const t = x.t, w = walletOf(t.wallet), c = t.type === 'transfer' ? null : cat(t.cat);
+      const t = x.t, w = walletOf(x.keep ? x.wid : t.wallet), amount = x.keep ? f.amount : t.amount, c = t.type === 'transfer' ? null : cat(t.cat);
       const place = t.to ? `${w.name} → ${walletOf(t.to).name}` : w.name;
-      return `<button type="button" class="row" data-i="${i}"><span class="ico">${c ? c.icon : '⇄'}</span><span class="row-main"><div class="row-title">${esc(x.note)}</div><div class="row-sub">${esc(c ? `${c.name} · ${place}` : place)}${x.n > 1 ? ` · ${x.n} lần` : ''}</div></span><span class="row-end num ${t.type === 'income' ? 'inc' : t.type === 'expense' ? 'exp' : 'muted'}">${t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}${money(t.amount, w.currency)}</span></button>`;
+      return `<button type="button" class="row" data-i="${i}"><span class="ico">${c ? c.icon : '⇄'}</span><span class="row-main"><div class="row-title">${esc(x.note)}</div><div class="row-sub">${esc(c ? `${c.name} · ${place}` : place)}${!x.keep && x.n > 1 ? ` · ${x.n} lần` : ''}</div></span><span class="row-end num ${t.type === 'income' ? 'inc' : t.type === 'expense' ? 'exp' : 'muted'}">${t.type === 'income' ? '+' : t.type === 'expense' ? '−' : ''}${money(amount, w.currency)}${x.keep ? '<span class="tag ok new-price">giá mới</span>' : ''}</span></button>`;
     }).join('')}</div>`
     : `<p class="note-box">${q.trim() ? 'Chưa có khoản nào giống vậy. Bấm Xong để dùng ghi chú này.' : 'Chưa có ghi chú cũ nào để gợi ý.'}</p>`;
 }
@@ -937,7 +943,7 @@ function noteOpen() {
       e.stopPropagation();
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.i !== undefined) return notePick(NOTE.list[Number(b.dataset.i)].t);
+      if (b.dataset.i !== undefined) { const x = NOTE.list[Number(b.dataset.i)]; return notePick(x.t, x.keep ? x.wid : ''); }
       noteClose(); renderSheet(false);
     });
     NOTE.el.addEventListener('input', (e) => { e.stopPropagation(); if (S.form) S.form.note = e.target.value; noteRender(); });
@@ -961,7 +967,8 @@ function noteClose() {
   NOTE.el.querySelector('input').blur();
   NOTE.el.classList.remove('show');
 }
-function notePick(t) {
+// keepIn: giữ số tiền đã gõ, ghi vào ví này (rỗng = lấy số tiền của khoản cũ)
+function notePick(t, keepIn) {
   const f = S.form, move = t.type === 'transfer' || !!t.to;
   f.note = String(t.note).trim();
   f.type = move ? 'transfer' : t.type;
@@ -969,13 +976,15 @@ function notePick(t) {
   f.parent = f.cat ? parentId(f.cat) : null;
   // Đang sửa khoản cũ: giữ số tiền và ví của khoản đó
   if (!f.editId) {
-    f.amount = t.amount;
+    if (!keepIn) f.amount = t.amount;
     // Ví đã tự chọn thì giữ, trừ khi khác loại tiền (số tiền sẽ sai)
-    if (move || !f.walletSet || curOf(f.wallet) !== curOf(t.wallet)) f.wallet = t.wallet;
+    if (keepIn) f.wallet = keepIn;
+    else if (move || !f.walletSet || curOf(f.wallet) !== curOf(t.wallet)) f.wallet = t.wallet;
     if (move) f.to = t.to;
     if (move) f.goal = t.goal && goalOf(t.goal) ? t.goal : null;
     else if (f.type !== 'expense') f.goal = null;
-    f.flash = f.suggested = true;
+    f.flash = true;
+    f.suggested = !keepIn;
     setTimeout(() => { if (S.form) S.form.flash = false; }, 1000);
   }
   noteClose(); renderSheet(false);
@@ -1553,7 +1562,7 @@ const ACT = {
   'f-wallet': (d) => { S.form.wallet = d.id; S.form.walletSet = true; if (S.form.type === 'transfer') S.form.goal = null; renderSheet(false); },
   'f-to': (d) => { S.form.to = d.id; S.form.goal = null; renderSheet(false); },
   'f-goal': (d) => { S.form.goal = d.id || null; renderSheet(false); },
-  'f-quick': (d) => { S.form.amount = Number(d.v); renderSheet(false); },
+  'f-quick': (d) => { S.form.amount = Number(d.v); S.form.suggested = false; renderSheet(false); },
   save: () => saveForm(),
   tx: (d) => openSheet({ kind: 'tx', id: d.id }),
   'tx-edit': (d) => {
