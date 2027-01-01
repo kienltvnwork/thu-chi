@@ -510,3 +510,11 @@ a.row { color: inherit; text-decoration: none; }
 .wi-row.off .row-title, .wi-row.off .row-end { color: var(--faint); text-decoration: line-through; }
 .wi-main .chev { transition: transform .15s; }
 .wi-main .chev.open { transform: rotate(90deg); }
+
+/* Chuông thông báo */
+.bell { position: relative; flex: none; }
+.bell .badge { top: -5px; left: auto; right: -5px; margin: 0; }
+.nt-day { margin: 16px 2px 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.nt .row-title, .nt .row-sub, .nt-ask .row-sub, .row-sub.wrap { white-space: normal; }
+.nt.new .row-title { font-weight: 600; }
+.nt-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--expense); }

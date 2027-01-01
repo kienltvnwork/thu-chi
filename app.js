@@ -167,6 +167,7 @@ const I = {
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
   left: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
   right: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  bell: '<svg viewBox="0 0 24 24"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/></svg>',
 };
 
 // ---------- Lock screen / đăng nhập ----------
@@ -286,6 +287,7 @@ function unlock(fresh) {
   $('#lock').hidden = true; $('#shell').hidden = false;
   TODAY = localISO();
   render();
+  if (S.wantNotices) { S.wantNotices = false; openNotices(); }
   pull().then((ok) => { if (ok && fresh) toast('Đã tải dữ liệu từ Google Sheet'); });
 }
 function lockNow() {
@@ -305,11 +307,13 @@ function renderTop() {
   else if (!navigator.onLine) pill = `<button class="sync-pill offline" data-act="sync"><i></i>Ngoại tuyến${p ? ` · ${p} chờ` : ''}</button>`;
   else if (SYNC.state === 'error') pill = `<button class="sync-pill error" data-act="sync"><i></i>Lỗi đồng bộ${p ? ` · ${p} chờ` : ''}</button>`;
   else if (p) pill = `<button class="sync-pill pending" data-act="sync"><i></i>${p} chờ đồng bộ</button>`;
-  else pill = `<button class="sync-pill" data-act="sync"><i></i>Đã đồng bộ</button>`;
+  else pill = `<button class="sync-pill" data-act="sync" aria-label="Đã đồng bộ"><i></i>${isSub ? '' : 'Đã đồng bộ'}</button>`;
+  const unread = unreadNotices().length;
   $('#top').innerHTML = `
     ${isSub ? `<button class="icon-btn" data-act="back" aria-label="Quay lại">${I.back}</button>` : ''}
     <h1>${TITLES[S.route]}</h1>
-    ${pill}`;
+    ${pill}
+    <button class="icon-btn bell" data-act="notices" aria-label="Thông báo${unread ? `, ${unread} tin mới` : ''}">${I.bell}${unread ? `<span class="badge">${unread > 9 ? '9+' : unread}</span>` : ''}</button>`;
   document.querySelectorAll('.tab').forEach((t) => {
     const r = t.dataset.r;
     t.classList.toggle('active', r === S.route || (isSub && r === (S.backTo || 'more')));
@@ -321,6 +325,149 @@ function renderTop() {
   const short_ = balanceInfo().net < 0, hb = $('#home-badge');
   if (hb) { hb.hidden = !short_; hb.textContent = '!'; }
   setIconBadge(over + (short_ ? 1 : 0));
+}
+
+// ---------- Chuông thông báo ----------
+// Danh sách được tính lại từ dữ liệu mỗi lần xem (không lưu thêm gì lên Sheet): trả nợ xong thì tin tự mất.
+// Mỗi tin có id cố định theo mốc, máy này chỉ nhớ các id đã đọc.
+// Nội dung gửi ra ngoài app do máy chủ soạn riêng (pushLines_ trong backend/Code.js): đổi mốc nhắc thì sửa cả hai nơi.
+const NOTICE_DAYS = 30;  // tin cũ hơn số ngày này thì bỏ
+const DUE_SOON = 2;      // nhắc trước bao nhiêu ngày
+// Ngày chạy của khoản định kỳ trong một tháng (tháng ngắn thì lấy ngày cuối)
+const recDate = (r, m) => `${m}-${String(Math.min(r.day, daysInMonth(m))).padStart(2, '0')}`;
+function notices() {
+  const out = [], now = TODAY.slice(0, 7), next = shiftMonth(now, 1), since = addDays(TODAY, -NOTICE_DAYS);
+  const add = (id, date, icon, title, sub, act, data = '') => { if (date >= since) out.push({ id, date, icon, title, sub, act, data }); };
+  const dueText = (n) => n > 0 ? `Còn ${n} ngày nữa tới hạn` : n === 0 ? 'Hạn là hôm nay' : `Quá hạn ${-n} ngày`;
+
+  // Cho vay, đi vay: trước hạn 2 ngày, đúng hạn, quá hạn (rồi mỗi tháng nhắc lại). Chưa hẹn ngày: mỗi tháng một lần
+  for (const d of DEBTS) {
+    const left = d.amount - d.paid;
+    if (left <= 0) continue;
+    const lend = d.kind === 'lend', icon = lend ? '🤝' : '🧾';
+    const title = lend ? `${d.person} còn nợ bạn ${vnd(left)}` : `Bạn còn nợ ${d.person} ${vnd(left)}`;
+    const put = (stage, date, sub) => add(`debt:${d.id}:${stage}`, date, icon, title, sub, 'debt-pay', d.id);
+    if (!d.due) { put(now, now + '-01', 'Chưa hẹn ngày trả'); continue; }
+    const n = daysBetween(TODAY, d.due);
+    if (n > DUE_SOON) continue;
+    if (n > 0) put(`soon:${d.due}`, addDays(d.due, -DUE_SOON), dueText(n));
+    else if (n === 0) put(`today:${d.due}`, TODAY, dueText(n));
+    else { const late = addDays(d.due, 1), m1 = now + '-01'; put(`late:${d.due}:${now}`, late > m1 ? late : m1, dueText(n)); }
+  }
+
+  // Khoản định kỳ app đã tự ghi (máy chủ đặt id giao dịch bắt đầu bằng "auto-")
+  for (const t of TX) if (t.id.startsWith('auto-') && t.date >= since && t.date <= TODAY) {
+    const sign = t.type === 'income' ? '+' : t.type === 'transfer' ? '⇄ ' : '−';
+    add(t.id, t.date, '🔁', `Đã tự ghi: ${t.note || cat(t.cat).name}`, `${sign}${money(t.amount, walletOf(t.wallet)?.currency)} · ${walletName(t.wallet)}`, 'tx', t.id);
+  }
+
+  // Khoản "chỉ nhắc" tới hạn mà chưa thấy ghi; khoản "tự ghi" sắp tới mà ví không đủ tiền
+  const need = {};
+  for (const r of RECURRING) for (const m of [now, next]) {
+    const date = recDate(r, m), n = daysBetween(TODAY, date);
+    if (n > DUE_SOON || n < -3 || r.lastRun === m) continue;
+    if (r.mode === 'remind') {
+      const from = addDays(date, -5);
+      if (TX.some((t) => t.type === r.type && t.note === r.name && t.date >= from)) continue;
+      add(`rec:${r.id}:${m}`, addDays(date, -DUE_SOON), recIcon(r), `Nhớ ghi: ${r.name}`, `${dueText(n)} · khoảng ${money(r.amount, walletOf(r.wallet)?.currency)}`, 'rec-now', r.id);
+    } else if (r.type !== 'income' && n >= 0 && walletOf(r.wallet)) (need[r.wallet] ||= []).push({ r, date });
+  }
+  for (const [wid, list] of Object.entries(need)) {
+    const w = walletOf(wid), sum = list.reduce((a, x) => a + x.r.amount, 0), have = balance(wid);
+    if (have >= sum) continue;
+    const first = list.map((x) => x.date).sort()[0];
+    add(`low:${wid}:${first}`, addDays(first, -DUE_SOON), '⚠️', `${w.name} không đủ tiền`, `${list.map((x) => x.r.name).join(', ')} sắp tự ghi ${money(sum, w.currency)}, ví còn ${money(have, w.currency)}`, 'notice-wallets');
+  }
+
+  // Ngân sách tháng này: ngày chạm 80% hoặc ngày vượt, tính theo ngày của giao dịch
+  const month = inMonth(now).filter((t) => t.type === 'expense' && counts(t)).sort((a, b) => a.date.localeCompare(b.date));
+  for (const p of EXP_PARENTS()) {
+    const limit = budgetOf(p.id);
+    let sum = 0, warn = '', over = '';
+    for (const t of month) if (parentId(t.cat) === p.id) {
+      sum += toVND(t.amount, t.wallet);
+      if (!warn && sum >= limit * 0.8) warn = t.date;
+      if (!over && sum > limit) over = t.date;
+    }
+    const sub = `Đã chi ${vnd(sum)} / ${vnd(limit)}`;
+    if (over) add(`bud:${now}:${p.id}:over`, over, p.icon, `${p.name} vượt ngân sách ${vnd(sum - limit)}`, sub, 'notice-budget', p.id);
+    else if (warn) add(`bud:${now}:${p.id}:80`, warn, p.icon, `${p.name} đã dùng ${Math.round(sum / limit * 100)}% ngân sách`, sub, 'notice-budget', p.id);
+  }
+
+  // Tổng kết tuần trước, tháng trước
+  const sumUp = (list) => {
+    const s = (type) => list.filter((t) => t.type === type && counts(t)).reduce((a, t) => a + toVND(t.amount, t.wallet), 0);
+    return `Chi ${vnd(s('expense'))} · Thu ${vnd(s('income'))}`;
+  };
+  const mon = addDays(TODAY, -((pd(TODAY).getDay() + 6) % 7)), w1 = addDays(mon, -7), w2 = addDays(mon, -1), prev = shiftMonth(now, -1);
+  const week = TX.filter((t) => t.date >= w1 && t.date <= w2), last = inMonth(prev);
+  if (week.length) add(`week:${w1}`, mon, '📊', `Tổng kết tuần ${dm(w1)} – ${dm(w2)}`, sumUp(week), 'notice-week', w2.slice(0, 7));
+  if (last.length) add(`month:${prev}`, now + '-01', '📅', `Tổng kết ${monthLabel(prev).toLowerCase()}`, sumUp(last), 'notice-month', prev);
+
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
+const readNotices = () => new Set(LS.get('noticeRead', []));
+function unreadNotices() { const seen = readNotices(); return notices().filter((n) => !seen.has(n.id)); }
+function openNotices() {
+  const list = notices(), seen = readNotices();
+  LS.set('noticeRead', list.map((n) => n.id)); // chỉ giữ id còn hiện, danh sách không phình ra
+  openSheet({ kind: 'notices', list, fresh: new Set(list.filter((n) => !seen.has(n.id)).map((n) => n.id)) });
+  renderTop();
+}
+function sheetNotices() {
+  const { list, fresh } = S.sheet;
+  let day = '';
+  const rows = list.map((n) => {
+    const head = n.date !== day ? `${day ? '</div>' : ''}<div class="nt-day">${dayLabel(day = n.date)}</div><div class="card list">` : '';
+    return `${head}<button class="row nt${fresh.has(n.id) ? ' new' : ''}" data-act="${n.act}" data-id="${esc(n.data)}"><span class="ico">${n.icon}</span><span class="row-main"><div class="row-title">${esc(n.title)}</div><div class="row-sub">${esc(n.sub)}</div></span>${fresh.has(n.id) ? '<i class="nt-dot" aria-label="Mới"></i>' : ''}</button>`;
+  }).join('');
+  return `
+    <div class="sheet-head"><h3>Thông báo</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    ${META.push && pushState() === 'default' ? `<button class="card row nt-ask" data-act="push-toggle"><span class="ico">🔔</span><span class="row-main"><div class="row-title">Nhận thông báo ngoài app</div><div class="row-sub">Báo lên điện thoại cả khi không mở app</div></span><span class="chev">›</span></button>` : ''}
+    ${rows ? rows + '</div>' : '<div class="empty"><div>🔔</div>Chưa có thông báo nào</div>'}`;
+}
+
+// ---------- Thông báo ngoài app (Web Push) ----------
+// Máy chủ giữ khóa và gửi; iPhone chỉ nhận khi mở app từ icon màn hình chính (iOS 16.4+).
+function pushState() {
+  if (!('PushManager' in window) || !('Notification' in window) || !('serviceWorker' in navigator)) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  return Notification.permission === 'granted' && LS.get('pushOn', false) ? 'on' : 'default';
+}
+const keyBytes = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function pushEnable() {
+  // Hỏi quyền trước tiên: iPhone chỉ cho hỏi ngay lúc người dùng chạm
+  if (await Notification.requestPermission() !== 'granted') return 'Chưa được cho phép thông báo';
+  if (!navigator.onLine) return 'Cần có mạng';
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return 'Hãy đóng hẳn app rồi mở lại, sau đó thử lần nữa';
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && LS.get('pushKey', '') !== META.push) { await sub.unsubscribe(); sub = null; } // máy chủ đã đổi khóa
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(META.push) });
+  const r = await api('pushOn', { endpoint: sub.endpoint });
+  if (!r.ok) return r.error;
+  LS.set('pushKey', META.push); LS.set('pushOn', true);
+}
+async function pushDisable() {
+  const reg = await navigator.serviceWorker.getRegistration(), sub = await reg?.pushManager.getSubscription();
+  if (sub) {
+    const r = await api('pushOff', { endpoint: sub.endpoint });
+    if (!r.ok) return r.error;
+    await sub.unsubscribe();
+  }
+  LS.del('pushOn');
+}
+function pushRows() {
+  if (!META.push) return ''; // máy chủ bản cũ chưa có
+  const st = pushState(), on = st === 'on';
+  const sub = S.pushBusy ? 'Đang lưu…' : {
+    unsupported: 'Cần mở app từ icon trên màn hình chính (iPhone iOS 16.4 trở lên)',
+    denied: 'Đã bị chặn. Bật lại: Cài đặt iPhone → Thông báo → MidKCoin',
+    default: 'Báo nợ tới hạn, khoản tự ghi, ngân sách…',
+    on: 'Mỗi sáng khoảng 6–7h, khi có điều cần báo',
+  }[st];
+  return `<button class="row" data-act="push-toggle" role="switch" aria-checked="${on}" ${S.pushBusy ? 'disabled' : ''}><span class="row-main"><div class="row-title">Thông báo ngoài app</div><div class="row-sub wrap">${sub}</div></span><span class="toggle ${on ? 'on' : ''}"></span></button>
+    ${on ? '<button class="row" data-act="push-test"><span class="row-main"><div class="row-title">Gửi thử thông báo</div><div class="row-sub">Bấm rồi khóa màn hình để xem</div></span><span class="chev">›</span></button>' : ''}`;
 }
 
 // ---------- Chấm đỏ trên icon app (màn hình chính) ----------
@@ -748,11 +895,11 @@ function iconBadgeRow() {
   return `<button class="row" data-act="badge-enable"><span class="row-main"><div class="row-title">Chấm đỏ trên icon app</div><div class="row-sub">${sub}</div></span>${end}</button>`;
 }
 
-// Nhắc hằng ngày do Google Calendar gửi (máy chủ tạo lịch). Máy chủ bản cũ chưa có thì ẩn.
+// Nhắc ghi chi tiêu hằng ngày, gửi bằng thông báo ngoài app. Máy chủ bản cũ chưa có thì ẩn.
 function reminderRows() {
   const r = META.reminder;
-  if (!r) return '';
-  return `<button class="row" data-act="remind-toggle" role="switch" aria-checked="${r.on}" ${S.remindBusy ? 'disabled' : ''}><span class="row-main"><div class="row-title">Nhắc ghi chi tiêu</div><div class="row-sub">${S.remindBusy ? 'Đang lưu vào Google Calendar…' : r.on ? 'Mỗi ngày, qua Google Calendar' : 'Đang tắt'}</div></span><span class="toggle ${r.on ? 'on' : ''}"></span></button>
+  if (!r || pushState() !== 'on') return '';
+  return `<button class="row" data-act="remind-toggle" role="switch" aria-checked="${r.on}" ${S.remindBusy ? 'disabled' : ''}><span class="row-main"><div class="row-title">Nhắc ghi chi tiêu</div><div class="row-sub">${S.remindBusy ? 'Đang lưu…' : r.on ? 'Mỗi ngày, có thể lệch khoảng 15 phút' : 'Đang tắt'}</div></span><span class="toggle ${r.on ? 'on' : ''}"></span></button>
     <button class="row" data-act="remind-time"><span class="row-main"><div class="row-title">Giờ nhắc</div><div class="row-sub">Chạm để đổi</div></span><span class="row-end num">${esc(r.time)}</span></button>`;
 }
 async function saveReminder(on, time) {
@@ -774,7 +921,7 @@ function viewSettings() {
       ${link('forget', 'Đăng xuất khỏi máy này', 'Xóa dữ liệu lưu trên máy, dữ liệu trên Sheet vẫn còn')}
     </div>
     <div class="section"><div class="section-head"><h2>Thông báo</h2></div>
-      <div class="card list">${reminderRows()}${iconBadgeRow()}</div></div>
+      <div class="card list">${pushRows()}${reminderRows()}${iconBadgeRow()}</div></div>
     <div class="section"><div class="section-head"><h2>Email</h2></div>
       <div class="card list">
         ${link('email-edit', 'Địa chỉ nhận', esc(META.email) || 'Chưa có')}
@@ -816,7 +963,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'whatIf' ? sheetWhatIf() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : s.kind === 'walletMove' ? sheetWalletMove() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'whatIf' ? sheetWhatIf() : s.kind === 'notices' ? sheetNotices() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : s.kind === 'walletMove' ? sheetWalletMove() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -1617,6 +1764,28 @@ function toast(msg) {
 const ACT = {
   pin: (d) => pressPin(d.k),
   go: (d) => { S.route = d.r; S.bMonth = ''; render(); window.scrollTo(0, 0); },
+  notices: () => openNotices(),
+  'notice-budget': (d) => openSheet({ kind: 'catDetail', cat: d.id, month: TODAY.slice(0, 7) }),
+  'notice-wallets': () => { closeSheet(); ACT.sub({ r: 'wallets' }); },
+  'notice-week': (d) => { closeSheet(); S.month = d.id; ACT.go({ r: 'txns' }); },
+  'notice-month': (d) => { closeSheet(); S.route = 'budget'; S.bMonth = d.id; render(); window.scrollTo(0, 0); },
+  'push-toggle': async () => {
+    if (S.pushBusy) return;
+    const st = pushState(), redraw = () => { if (!S.unlocked) return; render(); if (S.sheet?.kind === 'notices') renderSheet(false); };
+    if (st === 'unsupported') return toast('Hãy mở app từ icon trên màn hình chính');
+    if (st === 'denied') return toast('Bật lại trong Cài đặt iPhone → Thông báo → MidKCoin');
+    S.pushBusy = true;
+    let err;
+    try { const job = st === 'on' ? pushDisable() : pushEnable(); redraw(); err = await job; }
+    catch (e) { err = 'Lỗi: ' + e.message; if (e instanceof AuthError) { S.pushBusy = false; return onAuthExpired(); } }
+    S.pushBusy = false; lastIconBadge = null; redraw();
+    toast(err || (st === 'on' ? 'Đã tắt thông báo ngoài app' : 'Đã bật thông báo ngoài app'));
+  },
+  'push-test': async () => {
+    if (!navigator.onLine) return toast('Cần có mạng');
+    toast('Đang gửi…');
+    try { const r = await api('pushTest'); toast(r.ok ? 'Đã gửi, chờ vài giây nhé' : r.error); } catch (e) { toast('Lỗi: ' + e.message); }
+  },
   // Nhớ tab đã mở trang con, để nút Quay lại về đúng chỗ (vd. Tổng quan → Mục tiêu → Tổng quan)
   sub: (d) => { if (!SUBS[S.route]) S.backTo = S.route; S.route = d.r; render(); window.scrollTo(0, 0); },
   back: () => { S.route = S.backTo || 'more'; render(); window.scrollTo(0, 0); },
@@ -1852,7 +2021,7 @@ const ACT = {
     try { err = await saveReminder(!on, time); } catch (e) { err = e.message; if (e instanceof AuthError) { S.remindBusy = false; return onAuthExpired(); } }
     S.remindBusy = false;
     if (S.unlocked) render();
-    toast(err || (on ? 'Đã tắt nhắc ghi chi tiêu' : `Đã bật, nhắc lúc ${time} mỗi ngày`));
+    toast(err || (on ? 'Đã tắt nhắc ghi chi tiêu' : `Đã bật, nhắc khoảng ${time} mỗi ngày`));
   },
   'remind-time': () => openForm({
     title: 'Giờ nhắc ghi chi tiêu', done: 'Đã lưu giờ nhắc',
@@ -2113,6 +2282,12 @@ document.addEventListener('visibilitychange', () => {
 loadCache();
 startAuth();
 // Tự cập nhật: mỗi lần quay lại app thì hỏi bản mới; có bản mới thì tải lại trang (trừ khi đang mở bảng nhập)
+// Chạm thông báo ngoài app: mở app rồi bung chuông (đang khóa thì chờ nhập PIN xong)
+if (location.hash === '#thong-bao') { S.wantNotices = true; history.replaceState(null, '', location.pathname); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => {
+  if (e.data !== 'notices') return;
+  if (S.unlocked && !S.sheet) openNotices(); else if (!S.unlocked) S.wantNotices = true;
+});
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   const hadSW = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {

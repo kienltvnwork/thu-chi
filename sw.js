@@ -1,5 +1,5 @@
 // Service worker: lưu sẵn giao diện để mở được khi mất mạng. Dữ liệu tiền không đi qua đây.
-const VERSION = 'stc-v31';
+const VERSION = 'stc-v32';
 const SHELL = ['./', 'index.html', 'styles.css', 'config.js', 'store.js', 'app.js', 'manifest.webmanifest', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-180.png'];
 
 self.addEventListener('install', (e) => {
@@ -26,4 +26,29 @@ self.addEventListener('fetch', (e) => {
       return res;
     })));
   }
+});
+
+// ---------- Thông báo ngoài app ----------
+// Tin đẩy tới không kèm nội dung; lấy câu chữ từ máy chủ (không có số tiền hay tên người), không lấy được thì báo chung chung.
+try { importScripts('config.js'); } catch (e) { /* vẫn báo được bằng câu chung */ }
+async function pushBody() {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const sub = await self.registration.pushManager.getSubscription();
+    const res = await fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'pushText', endpoint: sub.endpoint }), signal: ctrl.signal });
+    return (await res.json()).text || '';
+  } catch (e) { return ''; } finally { clearTimeout(timer); }
+}
+self.addEventListener('push', (e) => {
+  e.waitUntil(pushBody().then((text) => self.registration.showNotification('MidKCoin', {
+    body: text || 'Có thông báo mới, chạm để xem', icon: 'icons/icon-192.png', tag: 'midkcoin', renotify: true,
+  })));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    if (!list.length) return self.clients.openWindow('./#thong-bao');
+    list[0].postMessage('notices');
+    return list[0].focus();
+  }));
 });

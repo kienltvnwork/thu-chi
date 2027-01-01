@@ -224,7 +224,7 @@ async function pull() {
     if (QUEUE.length) { end(null); return false; } // có thay đổi mới trong lúc tải: lần sau
     applyData(r.data);
     Object.assign(RATES, r.rates); RATE_UPDATED = r.rates.updated || '';
-    Object.assign(META, { sheetUrl: r.sheetUrl, email: r.email, claude: r.claude, model: r.model, reminder: r.reminder || null, lastSync: new Date().toISOString() });
+    Object.assign(META, { sheetUrl: r.sheetUrl, email: r.email, claude: r.claude, model: r.model, reminder: r.reminder || null, push: r.push || '', lastSync: new Date().toISOString() });
     persist();
     keepBudgetSnap();
     end(null, true);
@@ -256,6 +256,6 @@ async function checkLocalPin(pin) {
   return !!check && check === await sha256(LS.get('salt', '') + ':' + pin);
 }
 function forgetDevice() {
-  ['token', 'pinCheck', 'pinLen', 'data', 'queue', 'meta', 'salt'].forEach((k) => LS.del(k));
+  ['token', 'pinCheck', 'pinLen', 'data', 'queue', 'meta', 'salt', 'noticeRead'].forEach((k) => LS.del(k));
   QUEUE = [];
 }

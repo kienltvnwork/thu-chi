@@ -23,7 +23,14 @@ Web quản lý thu chi cá nhân: PWA trên GitHub Pages, dữ liệu trong Goog
 | `store.js` | Lưu trên máy, hàng chờ offline, đồng bộ với Apps Script |
 | `config.js` | Địa chỉ Apps Script Web App |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA (cài lên màn hình chính, mở khi mất mạng) |
-| `backend/Code.js` | API, PIN, khoản định kỳ, email |
+| `backend/Code.js` | API, PIN, khoản định kỳ, email, thông báo ngoài app |
+
+## Thông báo
+
+- Chuông ở góc phải: danh sách tính từ dữ liệu sẵn có (`notices()` trong `app.js`), không lưu thêm gì lên Sheet.
+- Ngoài app (Web Push): bật trong **Cài đặt → Thông báo**. iPhone cần iOS 16.4+ và mở app từ icon màn hình chính.
+  Máy chủ gửi sau khi chạy `dailyJob` lúc 6–7h sáng; câu chữ ở `pushLines_()`, không có số tiền hay tên người.
+- Khóa gửi tự tạo, nằm trong Script Properties (`VAPID`). Xóa khóa này thì phải bật lại thông báo trên từng máy.
 
 ## Bảo mật
 

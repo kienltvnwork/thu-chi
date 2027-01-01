@@ -129,6 +129,8 @@ function doPost(e) {
     if (action === 'setup') return json_(firstRun_(body));
     if (action === 'login') return json_(login_(body.pin));
 
+    if (action === 'pushText') return json_(pushText_(body.endpoint));
+
     if (!checkToken_(body.token)) return json_({ ok: false, auth: false, error: 'Phiên đăng nhập đã hết hạn' });
     switch (action) {
       case 'bootstrap': return json_(bootstrap_(body.pinLen));
@@ -138,6 +140,10 @@ function doPost(e) {
       case 'changePin': return json_(changePin_(body.oldPin, body.newPin));
       case 'setClaudeKey': PROPS.setProperty('CLAUDE_API_KEY', String(body.key || '').trim()); return json_({ ok: true });
       case 'setEmail': PROPS.setProperty('OWNER_EMAIL', String(body.email || '').trim()); return json_({ ok: true });
+      case 'setReminder': return json_(setReminder_(body.on === true, body.time));
+      case 'pushOn': return json_(pushOn_(body.endpoint));
+      case 'pushOff': return json_(pushOff_(body.endpoint));
+      case 'pushTest': return json_(pushTest_());
       case 'testEmail': sendMail_('Thử email từ MidKCoin', '<p>Email cảnh báo và tổng kết sẽ gửi tới địa chỉ này.</p>'); return json_({ ok: true });
       default: return json_({ ok: false, error: 'Không rõ thao tác: ' + action });
     }
@@ -258,6 +264,8 @@ function bootstrap_(pinLen) {
     today: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'),
     sheetUrl: ss_().getUrl(),
     email: PROPS.getProperty('OWNER_EMAIL') || '',
+    reminder: reminder_(),
+    push: vapid_().pub,
     claude: !!PROPS.getProperty('CLAUDE_API_KEY'),
     model: PROPS.getProperty('CLAUDE_MODEL') || DEFAULT_MODEL,
   };
@@ -436,12 +444,14 @@ function dailyJob() {
   const recurring = readTable_('Recurring');
   const ops = [];
   const notes = [];
+  let autoCount = 0;
 
   // 1. Khoản định kỳ
   recurring.forEach((r) => {
     const runDay = Math.min(r.day, dim);
     if (r.mode === 'auto' && day >= runDay && r.lastRun !== month) {
-      const id = Utilities.getUuid();
+      const id = `auto-${r.id}-${month}`; // app nhận ra khoản tự ghi nhờ đầu "auto-"
+      autoCount++;
       const goalDir = r.goal ? (r.type === 'transfer' ? 'in' : 'out') : '';
       ops.push({ t: 'upsert', table: 'Transactions', row: { id, date: today, type: r.type, amount: r.amount, wallet: r.wallet, to: r.to, cat: r.cat, goal: r.goal, goalDir, note: r.name, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() } });
       r.lastRun = month;
@@ -489,6 +499,14 @@ function dailyJob() {
     });
   }
 
+  // 4. Thông báo ngoài app. Lỗi ở đây không được chặn email
+  try {
+    if (pushSubs_().length) {
+      const lines = pushLines_(today, autoCount);
+      if (lines.length) pushSend_(lines.join('\n'));
+    }
+  } catch (e) { console.error('Push: ' + (e && e.stack || e)); }
+
   if (notes.length) sendMail_(`${notes.length} điều cần để ý hôm nay`, notes.map((n) => `<p>${n}</p>`).join(''));
 }
 
@@ -525,6 +543,222 @@ function summary_(from, to, title) {
     </table>
     ${top ? `<p style="margin:0 0 6px"><b>Chi nhiều nhất</b></p><table style="border-collapse:collapse">${top}</table>` : '<p>Không có khoản chi nào.</p>'}`;
 }
+
+// ============================================================
+// Thông báo ngoài app (Web Push)
+// Tin gửi đi KHÔNG kèm nội dung: máy nhận được thì gọi pushText để lấy câu chữ.
+// Câu chữ hiện trên màn hình khóa nên không ghi số tiền hay tên người.
+// ============================================================
+const PUSH_HOSTS = /^https:\/\/([a-z0-9-]+\.)*(push\.apple\.com|googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
+const PUSH_SUB = 'https://kienltvnwork.github.io/thu-chi/';
+
+function pushSubs_() { return JSON.parse(PROPS.getProperty('PUSH_SUBS') || '[]'); }
+function savePushSubs_(list) { PROPS.setProperty('PUSH_SUBS', JSON.stringify(list.slice(-5))); } // tối đa 5 máy
+function withLock_(fn) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+function pushOn_(endpoint) {
+  const url = String(endpoint || '');
+  if (!PUSH_HOSTS.test(url)) return { ok: false, error: 'Máy này chưa hỗ trợ thông báo' };
+  return withLock_(() => { savePushSubs_(pushSubs_().filter((x) => x !== url).concat(url)); return { ok: true }; });
+}
+function pushOff_(endpoint) {
+  return withLock_(() => { savePushSubs_(pushSubs_().filter((x) => x !== endpoint)); return { ok: true }; });
+}
+// Không cần đăng nhập: chỉ máy giữ đúng địa chỉ nhận (chuỗi bí mật dài) mới lấy được, và chỉ là câu chung chung
+function pushText_(endpoint) {
+  if (pushSubs_().indexOf(String(endpoint || '')) < 0) return { ok: false };
+  return { ok: true, text: PROPS.getProperty('PUSH_TEXT') || '' };
+}
+function pushTest_() {
+  if (!pushSubs_().length) return { ok: false, error: 'Chưa bật thông báo ngoài app' };
+  const r = pushSend_('Thông báo thử: mọi thứ đang hoạt động.');
+  return r.sent ? { ok: true } : { ok: false, error: 'Chưa gửi được (mã ' + r.codes.join(', ') + ')' };
+}
+
+// Gửi tới mọi máy đã bật. Máy đã gỡ app (404/410) thì bỏ khỏi danh sách.
+function pushSend_(text) {
+  const subs = pushSubs_(), gone = [], codes = [], jwt = {};
+  if (!subs.length) return { sent: 0, codes };
+  PROPS.setProperty('PUSH_TEXT', text);
+  const key = vapid_();
+  subs.forEach((url) => {
+    try {
+      const origin = url.match(/^https:\/\/[^/]+/)[0];
+      jwt[origin] = jwt[origin] || vapidJwt_(origin, key);
+      const code = UrlFetchApp.fetch(url, {
+        method: 'post', payload: '', muteHttpExceptions: true,
+        headers: { TTL: '43200', Urgency: 'high', Authorization: `vapid t=${jwt[origin]}, k=${key.pub}` },
+      }).getResponseCode();
+      codes.push(code);
+      if (code === 404 || code === 410) gone.push(url);
+    } catch (e) { console.error('Push: ' + e); codes.push('lỗi mạng'); }
+  });
+  if (gone.length) withLock_(() => savePushSubs_(pushSubs_().filter((x) => gone.indexOf(x) < 0)));
+  return { sent: codes.filter((c) => c >= 200 && c < 300).length, codes };
+}
+
+// ---------- Chữ ký VAPID (ES256). Apps Script không có sẵn đường cong P-256 nên tự tính bằng BigInt ----------
+const big_ = (hex) => BigInt('0x' + hex);
+const B0 = BigInt(0), B1 = BigInt(1), B2 = BigInt(2), B3 = BigInt(3), B4 = BigInt(4), B8 = BigInt(8);
+const EC_P = big_('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff');
+const EC_N = big_('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const EC_G = [big_('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), big_('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'), B1];
+const mod_ = (a, m) => { const r = a % m; return r < B0 ? r + m : r; };
+function inv_(a, m) {
+  let r0 = m, r1 = mod_(a, m), t0 = B0, t1 = B1;
+  while (r1 > B0) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; }
+  return mod_(t0, m);
+}
+// Điểm [X, Y, Z] tọa độ Jacobi, null = điểm vô cực
+function ecDouble_(p) {
+  if (!p) return null;
+  const [x, y, z] = p, P = EC_P, z2 = mod_(z * z, P), y2 = mod_(y * y, P);
+  const s = mod_(B4 * x * y2, P), m = mod_(B3 * (x - z2) * (x + z2), P), x3 = mod_(m * m - B2 * s, P);
+  return [x3, mod_(m * (s - x3) - B8 * y2 * y2, P), mod_(B2 * y * z, P)];
+}
+function ecAdd_(p, q) {
+  if (!p) return q;
+  if (!q) return p;
+  const P = EC_P, z1 = mod_(p[2] * p[2], P), z2 = mod_(q[2] * q[2], P);
+  const u1 = mod_(p[0] * z2, P), u2 = mod_(q[0] * z1, P), s1 = mod_(p[1] * z2 * q[2], P), s2 = mod_(q[1] * z1 * p[2], P);
+  if (u1 === u2) return s1 === s2 ? ecDouble_(p) : null;
+  const h = mod_(u2 - u1, P), r = mod_(s2 - s1, P), h2 = mod_(h * h, P), h3 = mod_(h2 * h, P), v = mod_(u1 * h2, P);
+  const x3 = mod_(r * r - h3 - B2 * v, P);
+  return [x3, mod_(r * (v - x3) - s1 * h3, P), mod_(h * p[2] * q[2], P)];
+}
+function ecMulG_(k) { // trả về tọa độ thường [x, y]
+  let p = null;
+  k.toString(2).split('').forEach((bit) => { p = ecDouble_(p); if (bit === '1') p = ecAdd_(p, EC_G); });
+  const zi = inv_(p[2], EC_P), zi2 = mod_(zi * zi, EC_P);
+  return [mod_(p[0] * zi2, EC_P), mod_(p[1] * zi2 * zi, EC_P)];
+}
+const hex32_ = (n) => ('0'.repeat(64) + n.toString(16)).slice(-64);
+const hexBytes_ = (hex) => hex.match(/../g).map((h) => { const v = parseInt(h, 16); return v > 127 ? v - 256 : v; });
+const bytesHex_ = (bytes) => bytes.map((b) => ('0' + (b & 255).toString(16)).slice(-2)).join('');
+const b64_ = (x) => Utilities.base64EncodeWebSafe(x).replace(/=+$/, '');
+const sha_ = (text) => bytesHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8));
+
+// Cặp khóa tạo một lần, khóa riêng chỉ nằm trong Script Properties
+function vapid_() {
+  const read = () => JSON.parse(PROPS.getProperty('VAPID') || 'null');
+  return read() || withLock_(() => {
+    const had = read();
+    if (had) return had;
+    const seed = [1, 2, 3, 4].map(() => Utilities.getUuid()).join('');
+    const d = mod_(big_(sha_(seed)), EC_N - B1) + B1, q = ecMulG_(d);
+    const key = { d: hex32_(d), pub: b64_(hexBytes_('04' + hex32_(q[0]) + hex32_(q[1]))) };
+    PROPS.setProperty('VAPID', JSON.stringify(key));
+    return key;
+  });
+}
+function vapidJwt_(origin, key) {
+  const part = (o) => b64_(Utilities.newBlob(JSON.stringify(o)).getBytes());
+  const body = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: PUSH_SUB });
+  return body + '.' + b64_(hexBytes_(ecSign_(body, key.d)));
+}
+function ecSign_(text, dHex) {
+  const d = big_(dHex), e = big_(sha_(text));
+  for (let i = 0; ; i++) {
+    // số k bí mật, khác nhau cho mỗi nội dung
+    const k = mod_(big_(bytesHex_(Utilities.computeHmacSha256Signature(i + ':' + Utilities.getUuid() + ':' + text, dHex))), EC_N);
+    if (k === B0) continue;
+    const r = mod_(ecMulG_(k)[0], EC_N), s = mod_(inv_(k, EC_N) * (e + r * d), EC_N);
+    if (r !== B0 && s !== B0) return hex32_(r) + hex32_(s);
+  }
+}
+
+// ---------- Sáng nay có gì cần báo (chỉ đếm số khoản). Mốc nhắc giống notices() trong app.js ----------
+function pushLines_(today, autoCount) {
+  const month = today.slice(0, 7), first = today.slice(8) === '01', lines = [];
+  const toDate = (s) => new Date(s + 'T00:00:00Z');
+  const plus = (n) => new Date(toDate(today).getTime() + n * 864e5).toISOString().slice(0, 10);
+  const wallets = readTable_('Wallets'), cats = readTable_('Categories'), tx = readTable_('Transactions'), rates = rates_();
+  const recurring = readTable_('Recurring');
+  if (autoCount) lines.push(`Đã tự ghi ${autoCount} khoản định kỳ`);
+
+  const due = { lend: 0, borrow: 0 };
+  readTable_('Debts').forEach((d) => {
+    if (d.paid >= d.amount) return;
+    const diff = d.due ? Math.round((toDate(d.due) - toDate(today)) / 864e5) : null;
+    if (diff === null ? first : diff === 2 || diff === 0 || diff === -1 || (diff < 0 && first)) due[d.kind === 'lend' ? 'lend' : 'borrow']++;
+  });
+  if (due.lend) lines.push(`${due.lend} khoản cho vay cần để ý`);
+  if (due.borrow) lines.push(`${due.borrow} khoản bạn cần trả`);
+
+  // Định kỳ của đúng 2 ngày tới (tính cả khi sang tháng mới)
+  const soon = plus(2), sm = soon.slice(0, 7);
+  const next = recurring.filter((r) => recDate_(r, sm) === soon && r.lastRun !== sm);
+  const remind = next.filter((r) => r.mode === 'remind').length;
+  if (remind) lines.push(`${remind} khoản định kỳ sắp tới hạn, nhớ ghi`);
+  const need = {};
+  recurring.forEach((r) => {
+    if (r.mode !== 'auto' || r.type === 'income') return;
+    [1, 2].forEach((n) => { const d = plus(n); if (recDate_(r, d.slice(0, 7)) === d && r.lastRun !== d.slice(0, 7)) need[r.wallet] = (need[r.wallet] || 0) + r.amount; });
+  });
+  const low = wallets.filter((w) => need[w.id] && next.some((r) => r.mode === 'auto' && r.type !== 'income' && r.wallet === w.id) && balance_(w, tx, wallets, rates) < need[w.id]).length;
+  if (low) lines.push(`${low} ví không đủ tiền cho khoản sắp tự ghi`);
+
+  // Ngân sách: mỗi mức báo một lần trong tháng
+  const spent = {}, held = heldIds_(wallets);
+  tx.forEach((t) => {
+    if (t.type === 'expense' && t.date.slice(0, 7) === month && !held[t.wallet]) { const p = parentOf_(t.cat, cats); spent[p] = (spent[p] || 0) + toVnd_(t.amount, t.wallet, wallets, rates); }
+  });
+  const sent = JSON.parse(PROPS.getProperty('PUSH_BUDGET') || '{}');
+  const flags = sent.month === month ? sent : { month };
+  let bud = 0;
+  readTable_('Budgets').forEach((b) => {
+    const sp = spent[b.cat] || 0, level = sp > b.amount ? 2 : b.amount && sp / b.amount >= 0.8 ? 1 : 0;
+    if (level > (flags[b.cat] || 0)) { flags[b.cat] = level; bud++; }
+  });
+  PROPS.setProperty('PUSH_BUDGET', JSON.stringify(flags));
+  if (bud) lines.push(`${bud} danh mục chạm hạn mức ngân sách`);
+
+  const prev = new Date(toDate(month + '-01').getTime() - 864e5).toISOString().slice(0, 7);
+  if (first && tx.some((t) => t.date.slice(0, 7) === prev)) lines.push('Đã có tổng kết tháng trước');
+  if (toDate(today).getUTCDay() === 1 && tx.some((t) => t.date >= plus(-7) && t.date < today)) lines.push('Đã có tổng kết tuần');
+  return lines;
+}
+// Ngày chạy của khoản định kỳ trong tháng (tháng ngắn thì lấy ngày cuối)
+function recDate_(r, month) {
+  const [y, m] = month.split('-').map(Number), dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return month + '-' + ('0' + Math.min(r.day, dim)).slice(-2);
+}
+// Số dư một ví, cùng cách tính với balance() trong app.js
+function balance_(w, tx, wallets, rates) {
+  const into = (t) => toVnd_(t.amount, t.wallet, wallets, rates) / (rates[w.currency] || 1);
+  return tx.reduce((b, t) => {
+    if (t.wallet === w.id) {
+      if (t.type === 'income') b += t.amount;
+      if (t.type === 'expense' || t.type === 'transfer') b -= t.amount;
+      if (t.type === 'debt') b += (t.goalDir === 'in' ? 1 : -1) * t.amount;
+    }
+    if (t.to === w.id && (t.type === 'expense' || t.type === 'transfer')) b += into(t);
+    return b;
+  }, w.initial);
+}
+
+// ---------- Nhắc ghi chi tiêu hằng ngày ----------
+// Trigger của Google chạy lệch tối đa khoảng 15 phút so với giờ đã chọn
+function reminder_() {
+  return { on: PROPS.getProperty('REMIND_ON') === 'true', time: PROPS.getProperty('REMIND_TIME') || '21:00' };
+}
+function setReminder_(on, time) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(time || ''))) return { ok: false, error: 'Giờ nhắc không hợp lệ' };
+  if (on && !pushSubs_().length) return { ok: false, error: 'Hãy bật thông báo ngoài app trước' };
+  return withLock_(() => {
+    ScriptApp.getProjectTriggers().forEach((t) => { if (t.getHandlerFunction() === 'reminderJob') ScriptApp.deleteTrigger(t); });
+    if (on) {
+      const [h, m] = time.split(':').map(Number);
+      ScriptApp.newTrigger('reminderJob').timeBased().atHour(h).nearMinute(m).everyDays(1).inTimezone(TZ).create();
+    }
+    PROPS.setProperties({ REMIND_ON: String(on), REMIND_TIME: time });
+    return { ok: true, reminder: reminder_() };
+  });
+}
+function reminderJob() { pushSend_('Nhớ ghi chi tiêu hôm nay nhé'); }
 
 function weeklyJob() {
   if (!on_(settings_(), 'weekly')) return;
