@@ -487,3 +487,26 @@ a.row { color: inherit; text-decoration: none; }
 .cd-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 2px 0; font-size: 14px; font-weight: 600; }
 .cd-bar button { color: var(--accent); font-weight: 600; font-size: 13.5px; min-height: 32px; flex: none; }
 .new-price { display: block; width: fit-content; margin: 3px 0 0 auto; }
+
+/* Giả lập bớt chi */
+.wi-open-btn { margin-top: 12px; }
+.wi-open-btn .split-ico { margin-right: 0; }
+.wi-sum { position: sticky; top: -8px; z-index: 2; background: var(--bg); padding: 8px 0; }
+.wi-save { display: block; font-size: 26px; color: var(--income); margin: 2px 0 4px; }
+.wi-sum .budget-meta b { color: var(--text); }
+.wi-year { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.wi-card { margin-top: 10px; }
+.wi-row { padding: 0 16px 0 0; gap: 0; min-height: 52px; }
+.wi-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 6px 0; text-align: left; }
+.wi-main .split-ico { margin-right: 0; }
+.wi-tick { flex: none; width: 50px; align-self: stretch; display: grid; place-items: center; }
+.wi-tick i { width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--faint); display: grid; place-items: center; }
+[aria-checked="true"] > i, [aria-checked="true"] > .wi-tick i, [aria-checked="mixed"] > i { background: var(--accent); border-color: var(--accent); }
+[aria-checked="true"] > i::after, [aria-checked="true"] > .wi-tick i::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+[aria-checked="mixed"] > i::after { content: ""; width: 10px; height: 2px; background: #fff; }
+.wi-kid { padding-left: 18px; }
+.wi-tx { padding-left: 36px; }
+.wi-tx .row-main { padding: 7px 8px 7px 0; }
+.wi-row.off .row-title, .wi-row.off .row-end { color: var(--faint); text-decoration: line-through; }
+.wi-main .chev { transition: transform .15s; }
+.wi-main .chev.open { transform: rotate(90deg); }

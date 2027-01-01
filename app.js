@@ -511,6 +511,7 @@ function viewBudget() {
       <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
       <div class="budget-meta num"><span>${Math.round(st.pct * 100)}% đã dùng</span><span>${past ? (total >= used ? `Dư ${short(total - used)}` : `Vượt ${short(used - total)}`) : total - used >= 0 ? `≈ ${short((total - used) / daysLeft)}/ngày` : 'Đã vượt tổng'}</span></div>
     </div>
+    ${used ? `<button class="card row wi-open-btn" data-act="what-if"><span class="split-ico">🧮</span><span class="row-main"><div class="row-title">Giả lập bớt chi</div><div class="row-sub">Xem bỏ khoản nào thì dư bao nhiêu</div></span><span class="chev">›</span></button>` : ''}
     <div class="section"><div class="section-head"><h2>Theo danh mục</h2><span class="muted" style="font-size:12px">Chạm để xem chi tiết</span></div>
       <div class="card list">${rows}</div></div>
     ${!past ? '<p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>'
@@ -815,7 +816,7 @@ function sizeAmount(el) {
 function renderSheet(animate) {
   const s = S.sheet;
   if (!s) return;
-  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : s.kind === 'walletMove' ? sheetWalletMove() : sheetAmount();
+  const body = s.kind === 'add' ? sheetAdd() : s.kind === 'tx' ? sheetTx() : s.kind === 'budget' ? sheetBudget() : s.kind === 'catDetail' ? sheetCatDetail() : s.kind === 'whatIf' ? sheetWhatIf() : s.kind === 'balance' ? sheetBalance() : s.kind === 'goal' ? sheetGoal() : s.kind === 'form' ? sheetForm() : s.kind === 'catMove' ? sheetCatMove() : s.kind === 'walletMove' ? sheetWalletMove() : sheetAmount();
   const prevScroll = $('.sheet')?.scrollTop || 0;
   $('#sheet-root').innerHTML = `<div class="backdrop ${animate ? '' : 'in'}" data-act="close-sheet"><div class="sheet" role="dialog" aria-modal="true"><div class="handle"></div>${body}</div></div>`;
   if (!animate) $('.sheet').scrollTop = prevScroll;
@@ -1114,6 +1115,52 @@ function sheetAmount() {
 }
 
 // --- Chi tiết một danh mục: tiền đã chi trong tháng đến từ đâu ---
+// ---------- Giả lập: bỏ bớt khoản nào thì tiết kiệm được bao nhiêu ----------
+// Chỉ tính trên màn hình (S.sheet.off = id các giao dịch coi như không chi), không sửa dữ liệu.
+const wiSum = (items) => items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0);
+function wiTree(m) {
+  const all = inMonth(m).filter((t) => t.type === 'expense' && counts(t)).sort((a, b) => b.date.localeCompare(a.date));
+  const node = (key, name, icon, items, kids) => ({ key, name, icon, items, kids, sum: wiSum(items) });
+  const bySum = (a, b) => b.sum - a.sum;
+  const parents = EXP_PARENTS().map((p) => {
+    const items = all.filter((t) => parentId(t.cat) === p.id);
+    const kids = p.children.map((c) => node(`c:${c.id}`, c.name, c.icon || p.icon, items.filter((t) => cat(t.cat).child?.id === c.id)));
+    kids.push(node(`c:_${p.id}`, 'Chung', p.icon, items.filter((t) => !cat(t.cat).child)));
+    const used = kids.filter((k) => k.items.length).sort(bySum);
+    return node(`p:${p.id}`, p.name, p.icon, items, used.length > 1 || used[0]?.name !== 'Chung' ? used : null);
+  }).filter((n) => n.items.length).sort(bySum);
+  return { parents, items: parents.flatMap((n) => n.items) };
+}
+function wiFind(key) {
+  for (const p of wiTree(S.sheet.month).parents) { const hit = [p, ...(p.kids || [])].find((n) => n.key === key); if (hit) return hit.items; }
+  return [];
+}
+function sheetWhatIf() {
+  const s = S.sheet, { parents, items } = wiTree(s.month), past = s.month < TODAY.slice(0, 7);
+  const total = wiSum(items), saved = wiSum(items.filter((t) => s.off[t.id]));
+  const box = (n) => {
+    const k = n.items.filter((t) => s.off[t.id]).length, st = !k ? 'false' : k === n.items.length ? 'true' : 'mixed';
+    return `<button class="wi-tick" role="checkbox" aria-checked="${st}" aria-label="Bỏ ${esc(n.name)}" data-act="wi-tick" data-k="${n.key}"><i></i></button>`;
+  };
+  const txs = (list) => list.map((t) => `<button class="row wi-row wi-tx${s.off[t.id] ? ' off' : ''}" role="checkbox" aria-checked="${!!s.off[t.id]}" data-act="wi-tx" data-id="${t.id}"><span class="wi-tick"><i></i></span><span class="row-main"><div class="row-title">${esc(t.note || cat(t.cat).name)}</div><div class="row-sub">${dayLabel(t.date)}</div></span><span class="row-end num">${vnd(toVND(t.amount, t.wallet))}</span></button>`).join('');
+  const line = (n, cls) => {
+    const cut = wiSum(n.items.filter((t) => s.off[t.id])), open = !!s.open[n.key];
+    return `<div class="row wi-row ${cls}${cut === n.sum ? ' off' : ''}">${box(n)}<button class="wi-main" data-act="wi-open" data-k="${n.key}" aria-expanded="${open}"><span class="split-ico">${n.icon}</span><span class="row-main"><div class="row-title">${esc(n.name)}</div>${cut && cut < n.sum ? `<div class="row-sub">Bỏ ${vnd(cut)}</div>` : ''}</span><span class="row-end num">${vnd(n.sum)}</span><span class="chev${open ? ' open' : ''}">›</span></button></div>`;
+  };
+  const rows = parents.map((p) => `<div class="card list wi-card">${line(p, '')}${!s.open[p.key] ? '' : p.kids ? p.kids.map((k) => line(k, 'wi-kid') + (s.open[k.key] ? txs(k.items) : '')).join('') : txs(p.items)}</div>`).join('');
+  return `
+    <div class="sheet-head"><h3>Giả lập bớt chi</h3><button class="icon-btn" data-act="close-sheet-btn" aria-label="Đóng">${I.close}</button></div>
+    <div class="wi-sum"><div class="card pad" aria-live="polite">
+      <div class="muted" style="font-size:13px">${monthLabel(s.month)}${past ? '' : ' (tới hôm nay)'} · tiết kiệm được</div>
+      <b class="num wi-save">${vnd(saved)}</b>
+      <div class="budget-meta num"><span>Chi ${vnd(total)} → <b>${vnd(total - saved)}</b></span>${saved ? `<span>−${Math.round(saved / total * 100)}%</span>` : ''}</div>
+      ${past && saved ? `<div class="wi-year num">Tháng nào cũng bớt như vậy: ≈ ${short(saved * 12)}/năm</div>` : ''}
+    </div></div>
+    <div class="cd-bar" style="margin-top:4px"><span>Chọn khoản muốn bỏ</span>${saved ? '<button data-act="wi-clear">Bỏ chọn hết</button>' : ''}</div>
+    ${rows || '<div class="empty"><div>🧾</div>Chưa có khoản chi nào trong tháng</div>'}
+    <p class="note-box">Chỉ tính thử, không đổi giao dịch hay ngân sách của bạn. Chạm tên danh mục để chọn từng mục con, từng khoản.</p>`;
+}
+
 function sheetCatDetail() {
   const s = S.sheet, p = CATEGORIES.find((c) => c.id === s.cat), now = TODAY.slice(0, 7), m = s.month || now;
   const items = inMonth(m).filter((t) => t.type === 'expense' && counts(t) && parentId(t.cat) === p.id)
@@ -1610,6 +1657,15 @@ const ACT = {
   'debt-tab': (d) => { S.debtTab = d.t; render(); },
   'cd-filter': (d) => { S.sheet.child = d.id && d.id !== S.sheet.child ? d.id : null; renderSheet(false); },
   'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat, month: budgetMonth() }),
+  'what-if': () => openSheet({ kind: 'whatIf', month: budgetMonth(), off: {}, open: {} }),
+  'wi-open': (d) => { S.sheet.open[d.k] = !S.sheet.open[d.k]; renderSheet(false); },
+  'wi-tx': (d) => { S.sheet.off[d.id] = !S.sheet.off[d.id]; renderSheet(false); },
+  'wi-tick': (d) => {
+    const items = wiFind(d.k), on = !items.every((t) => S.sheet.off[t.id]);
+    items.forEach((t) => { S.sheet.off[t.id] = on; });
+    renderSheet(false);
+  },
+  'wi-clear': () => { S.sheet.off = {}; renderSheet(false); },
   'b-month': (d) => { const m = shiftMonth(budgetMonth(), Number(d.dir)); S.bMonth = m < TODAY.slice(0, 7) ? m : ''; render(); },
   balance: () => openSheet({ kind: 'balance' }),
   'bal-goal': (d) => {
