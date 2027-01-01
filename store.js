@@ -122,7 +122,16 @@ function localDelete(table, id) {
   if (ARRAYS[table]) { const arr = ARRAYS[table], i = arr.findIndex((x) => x.id === id); if (i >= 0) arr.splice(i, 1); }
   else if (table === 'Categories') { CAT_ROWS = CAT_ROWS.filter((x) => x.id !== id); buildCats(); }
 }
+// Hạn mức trong tab Budgets chỉ có bản hiện tại. Sang tháng mới thì chụp lại hạn mức tháng vừa qua
+// (một dòng trong Settings, khóa budget-YYYY-MM) để trang Ngân sách xem lại được tháng cũ.
+const snapKey = (m) => 'budget-' + m;
+function keepBudgetSnap() {
+  const [y, m] = TODAY.split('-').map(Number), key = snapKey(localISO(new Date(y, m - 2, 1)).slice(0, 7));
+  if (SETTINGS[key] || !Object.keys(BUDGETS).length) return;
+  saveRow('Settings', { key, value: JSON.stringify(BUDGETS) });
+}
 function saveRow(table, row) {
+  if (table === 'Budgets') keepBudgetSnap(); // chụp trước khi hạn mức bị sửa
   row = norm(row);
   if (table === 'Transactions') { const now = new Date().toISOString(); row.updatedAt = now; row.createdAt = row.createdAt || now; }
   localUpsert(table, row);
@@ -215,8 +224,9 @@ async function pull() {
     if (QUEUE.length) { end(null); return false; } // có thay đổi mới trong lúc tải: lần sau
     applyData(r.data);
     Object.assign(RATES, r.rates); RATE_UPDATED = r.rates.updated || '';
-    Object.assign(META, { sheetUrl: r.sheetUrl, email: r.email, claude: r.claude, model: r.model, lastSync: new Date().toISOString() });
+    Object.assign(META, { sheetUrl: r.sheetUrl, email: r.email, claude: r.claude, model: r.model, reminder: r.reminder || null, lastSync: new Date().toISOString() });
     persist();
+    keepBudgetSnap();
     end(null, true);
     return true;
   } catch (e) {

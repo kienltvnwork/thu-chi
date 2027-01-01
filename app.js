@@ -141,9 +141,19 @@ function budgetState(spent, limit) {
 }
 const EXP_PARENTS = () => CATEGORIES.filter((c) => c.type === 'expense');
 const budgetOf = (pid) => BUDGETS[pid] || 0;
+// Hạn mức của một tháng. Tháng cũ không có bản lưu thì lấy bản gần nhất sau nó (from = nguồn đang mượn).
+function limitsOf(m) {
+  const now = TODAY.slice(0, 7);
+  if (m >= now) return { of: budgetOf, from: '' };
+  const key = Object.keys(SETTINGS).filter((k) => /^budget-\d{4}-\d{2}$/.test(k) && k >= snapKey(m)).sort()[0];
+  let map = BUDGETS, from = now;
+  if (key) try { map = JSON.parse(SETTINGS[key]) || {}; from = key === snapKey(m) ? '' : key.slice(7); } catch { /* bản lưu hỏng: dùng hạn mức hiện tại */ }
+  return { of: (pid) => Number(map[pid]) || 0, from };
+}
+const budgetMonth = () => (S.route === 'budget' && S.bMonth) || TODAY.slice(0, 7);
 function overBudgetList(m = TODAY.slice(0, 7)) {
-  const spent = spentByParent(m);
-  return EXP_PARENTS().filter((p) => (spent[p.id] || 0) > budgetOf(p.id));
+  const spent = spentByParent(m), lim = limitsOf(m);
+  return EXP_PARENTS().filter((p) => (spent[p.id] || 0) > lim.of(p.id));
 }
 function nextDate(day) {
   const [y, m, d] = TODAY.split('-').map(Number);
@@ -356,15 +366,15 @@ function txRow(t) {
     <span class="row-end num ${cls}">${amt}${conv}</span>
   </button>`;
 }
-function budgetRow(pid, spent, limit) {
+function budgetRow(pid, spent, limit, past) {
   const p = CATEGORIES.find((c) => c.id === pid);
   const st = budgetState(spent, limit);
   const tag = st.cls === 'over' ? `<span class="tag over">Vượt ${short(spent - limit)}</span>`
     : st.cls === 'warn' ? `<span class="tag warn">${Math.round(st.pct * 100)}%</span>` : '';
   return `<div class="budget-row" role="button" tabindex="0" data-act="budget-detail" data-cat="${pid}">
-    <div class="budget-top"><span class="ico">${p.icon}</span><span class="budget-name">${p.name}${limit > 0 ? `<span class="tag gray limit-tag num">${nf.format(Math.round(limit))}</span>` : ''}</span>${tag}<button class="edit-btn" data-act="budget-edit" data-cat="${pid}">Sửa</button></div>
+    <div class="budget-top"><span class="ico">${p.icon}</span><span class="budget-name">${p.name}${limit > 0 ? `<span class="tag gray limit-tag num">${nf.format(Math.round(limit))}</span>` : ''}</span>${tag}${past ? '' : `<button class="edit-btn" data-act="budget-edit" data-cat="${pid}">Sửa</button>`}</div>
     <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
-    <div class="budget-meta num"><span>Đã chi ${vnd(spent)}</span>${limit - spent >= 0 ? `<span class="left">Còn ${vnd(limit - spent)}</span>` : `<span>Hạn mức ${vnd(limit)}</span>`}</div>
+    <div class="budget-meta num"><span>Đã chi ${vnd(spent)}</span>${limit - spent >= 0 ? `<span class="left">${past ? 'Dư' : 'Còn'} ${vnd(limit - spent)}</span>` : `<span>Hạn mức ${vnd(limit)}</span>`}</div>
   </div>`;
 }
 
@@ -470,34 +480,41 @@ function viewTxns() {
 }
 
 function viewBudget() {
-  const m = TODAY.slice(0, 7);
+  const now = TODAY.slice(0, 7), m = budgetMonth(), past = m < now, lim = limitsOf(m);
+  const first = TX.reduce((a, t) => (t.date && t.date.slice(0, 7) < a ? t.date.slice(0, 7) : a), now);
   const spent = spentByParent(m);
   const parents = EXP_PARENTS();
-  const total = parents.reduce((s, p) => s + budgetOf(p.id), 0);
+  const total = parents.reduce((s, p) => s + lim.of(p.id), 0);
   const used = parents.reduce((s, p) => s + (spent[p.id] || 0), 0);
   const daysLeft = daysInMonth(m) - Number(TODAY.slice(8)) + 1;
   const st = budgetState(used, total);
   const over = overBudgetList(m);
-  const rows = parents.map((p) => budgetRow(p.id, spent[p.id] || 0, budgetOf(p.id))).join('');
+  const rows = parents.map((p) => budgetRow(p.id, spent[p.id] || 0, lim.of(p.id), past)).join('');
   const alert = over.length ? `
     <div class="alert-card">
-      <b>${over.length} danh mục đang vượt ngân sách</b>
-      <span>${over.map((p) => `${p.icon} ${p.name} (+${short((spent[p.id] || 0) - budgetOf(p.id))})`).join(' · ')}</span>
-      <span class="alert-hint">Bấm "Sửa" ở danh mục để tăng hạn mức, có thể lấy bù từ danh mục còn dư.</span>
+      <b>${over.length} danh mục ${past ? 'đã' : 'đang'} vượt ngân sách</b>
+      <span>${over.map((p) => `${p.icon} ${p.name} (+${short((spent[p.id] || 0) - lim.of(p.id))})`).join(' · ')}</span>
+      ${past ? '' : '<span class="alert-hint">Bấm "Sửa" ở danh mục để tăng hạn mức, có thể lấy bù từ danh mục còn dư.</span>'}
     </div>` : '';
   return `
+    <div class="month-nav">
+      <button class="icon-btn" data-act="b-month" data-dir="-1" aria-label="Tháng trước" ${m > first ? '' : 'style="visibility:hidden"'}>${I.left}</button>
+      <b>${monthLabel(m)}</b>
+      <button class="icon-btn" data-act="b-month" data-dir="1" aria-label="Tháng sau" ${past ? '' : 'style="visibility:hidden"'}>${I.right}</button>
+    </div>
     ${alert}
     <div class="card pad">
-      <div class="muted" style="font-size:13px">${monthLabel(m)} · còn ${daysLeft} ngày</div>
+      <div class="muted" style="font-size:13px">${past ? 'Cả tháng đã chi' : `Tháng này · còn ${daysLeft} ngày`}</div>
       <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:4px">
         <b class="num" style="font-size:24px">${vnd(used)}</b><span class="muted num">/ ${vnd(total)}</span>
       </div>
       <div class="bar ${st.cls}"><i style="width:${Math.min(100, st.pct * 100)}%"></i></div>
-      <div class="budget-meta num"><span>${Math.round(st.pct * 100)}% đã dùng</span><span>${total - used >= 0 ? `≈ ${short((total - used) / daysLeft)}/ngày` : 'Đã vượt tổng'}</span></div>
+      <div class="budget-meta num"><span>${Math.round(st.pct * 100)}% đã dùng</span><span>${past ? (total >= used ? `Dư ${short(total - used)}` : `Vượt ${short(used - total)}`) : total - used >= 0 ? `≈ ${short((total - used) / daysLeft)}/ngày` : 'Đã vượt tổng'}</span></div>
     </div>
     <div class="section"><div class="section-head"><h2>Theo danh mục</h2><span class="muted" style="font-size:12px">Chạm để xem chi tiết</span></div>
       <div class="card list">${rows}</div></div>
-    <p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>`;
+    ${!past ? '<p class="note-box">Mọi danh mục chi đều có ngân sách. Khi một danh mục chạm 80% hoặc vượt hạn mức, bạn sẽ nhận email cảnh báo (bật/tắt trong Cài đặt).</p>'
+    : lim.from ? `<p class="note-box">Hạn mức của tháng này chưa được lưu lại, đang so với hạn mức ${lim.from === now ? 'hiện tại' : `của ${monthLabel(lim.from).toLowerCase()}`}. Số đã chi vẫn đúng.</p>` : ''}`;
 }
 
 // Cân đối: tiền đang có để chi trừ phần ngân sách tháng này chưa tiêu. Âm = không đủ tiền cho ngân sách.
@@ -730,6 +747,20 @@ function iconBadgeRow() {
   return `<button class="row" data-act="badge-enable"><span class="row-main"><div class="row-title">Chấm đỏ trên icon app</div><div class="row-sub">${sub}</div></span>${end}</button>`;
 }
 
+// Nhắc hằng ngày do Google Calendar gửi (máy chủ tạo lịch). Máy chủ bản cũ chưa có thì ẩn.
+function reminderRows() {
+  const r = META.reminder;
+  if (!r) return '';
+  return `<button class="row" data-act="remind-toggle" role="switch" aria-checked="${r.on}" ${S.remindBusy ? 'disabled' : ''}><span class="row-main"><div class="row-title">Nhắc ghi chi tiêu</div><div class="row-sub">${S.remindBusy ? 'Đang lưu vào Google Calendar…' : r.on ? 'Mỗi ngày, qua Google Calendar' : 'Đang tắt'}</div></span><span class="toggle ${r.on ? 'on' : ''}"></span></button>
+    <button class="row" data-act="remind-time"><span class="row-main"><div class="row-title">Giờ nhắc</div><div class="row-sub">Chạm để đổi</div></span><span class="row-end num">${esc(r.time)}</span></button>`;
+}
+async function saveReminder(on, time) {
+  if (!navigator.onLine) return 'Cần có mạng';
+  const r = await api('setReminder', { on, time });
+  if (!r.ok) return r.error;
+  META.reminder = r.reminder; persist();
+}
+
 function viewSettings() {
   const tg = (key, title, sub) => `<button class="row" data-act="setting" data-k="${key}"><span class="row-main"><div class="row-title">${title}</div><div class="row-sub">${sub}</div></span><span class="toggle ${setOn(key) ? 'on' : ''}"></span></button>`;
   const link = (act, title, sub, end = '<span class="chev">›</span>') => `<button class="row" data-act="${act}"><span class="row-main"><div class="row-title">${title}</div><div class="row-sub">${sub}</div></span>${end}</button>`;
@@ -742,7 +773,7 @@ function viewSettings() {
       ${link('forget', 'Đăng xuất khỏi máy này', 'Xóa dữ liệu lưu trên máy, dữ liệu trên Sheet vẫn còn')}
     </div>
     <div class="section"><div class="section-head"><h2>Thông báo</h2></div>
-      <div class="card list">${iconBadgeRow()}</div></div>
+      <div class="card list">${reminderRows()}${iconBadgeRow()}</div></div>
     <div class="section"><div class="section-head"><h2>Email</h2></div>
       <div class="card list">
         ${link('email-edit', 'Địa chỉ nhận', esc(META.email) || 'Chưa có')}
@@ -1084,10 +1115,10 @@ function sheetAmount() {
 
 // --- Chi tiết một danh mục: tiền đã chi trong tháng đến từ đâu ---
 function sheetCatDetail() {
-  const s = S.sheet, p = CATEGORIES.find((c) => c.id === s.cat), m = TODAY.slice(0, 7);
+  const s = S.sheet, p = CATEGORIES.find((c) => c.id === s.cat), now = TODAY.slice(0, 7), m = s.month || now;
   const items = inMonth(m).filter((t) => t.type === 'expense' && counts(t) && parentId(t.cat) === p.id)
     .sort((a, b) => b.date.localeCompare(a.date) || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  const spent = items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0), limit = budgetOf(p.id);
+  const spent = items.reduce((x, t) => x + toVND(t.amount, t.wallet), 0), limit = limitsOf(m).of(p.id);
   // Liệt kê mọi mục con (kể cả chưa chi = 0 ₫), mục đã chi xếp trước.
   const byChild = {};
   for (const t of items) { const k = cat(t.cat).child?.id || ''; byChild[k] = (byChild[k] || 0) + toVND(t.amount, t.wallet); }
@@ -1108,7 +1139,7 @@ function sheetCatDetail() {
     ${split}
     ${pick ? `<div class="cd-bar"><span>${pick.icon} ${esc(pick.n)} · ${shown.length} giao dịch</span><button data-act="cd-filter" data-id="">Xem tất cả</button></div>` : ''}
     ${list}
-    <button class="btn" style="margin-top:14px" data-act="budget-edit" data-cat="${p.id}">Sửa ngân sách</button>`;
+    ${m < now ? '' : `<button class="btn" style="margin-top:14px" data-act="budget-edit" data-cat="${p.id}">Sửa ngân sách</button>`}`;
 }
 
 // --- Goal: góp thêm / rút ra ---
@@ -1167,7 +1198,7 @@ function fieldHtml(fd, v, s) {
   const isMoney = fd.type === 'money';
   const usd = isMoney && s.values.currency === 'USD';
   const val = isMoney ? (usd ? (v || v === 0 ? String(v) : '') : (v ? nf.format(v) : v === 0 && fd.zero ? '0' : '')) : (v ?? '');
-  const type = { date: 'date', month: 'month', password: 'password', pin: 'password' }[fd.type] || 'text';
+  const type = { date: 'date', month: 'month', time: 'time', password: 'password', pin: 'password' }[fd.type] || 'text';
   const mode = isMoney ? 'none' : fd.type === 'pin' || fd.type === 'number' ? 'numeric' : 'text';
   if (isMoney) {
     const shown = val === '' ? '0' : val;
@@ -1538,7 +1569,7 @@ function toast(msg) {
 // ---------- Events ----------
 const ACT = {
   pin: (d) => pressPin(d.k),
-  go: (d) => { S.route = d.r; render(); window.scrollTo(0, 0); },
+  go: (d) => { S.route = d.r; S.bMonth = ''; render(); window.scrollTo(0, 0); },
   // Nhớ tab đã mở trang con, để nút Quay lại về đúng chỗ (vd. Tổng quan → Mục tiêu → Tổng quan)
   sub: (d) => { if (!SUBS[S.route]) S.backTo = S.route; S.route = d.r; render(); window.scrollTo(0, 0); },
   back: () => { S.route = S.backTo || 'more'; render(); window.scrollTo(0, 0); },
@@ -1578,7 +1609,8 @@ const ACT = {
   filter: (d) => { S.filter = d.f; $('#txlist').innerHTML = txListHtml(); document.querySelectorAll('[data-act="filter"]').forEach((c) => c.classList.toggle('on', c.dataset.f === d.f)); },
   'debt-tab': (d) => { S.debtTab = d.t; render(); },
   'cd-filter': (d) => { S.sheet.child = d.id && d.id !== S.sheet.child ? d.id : null; renderSheet(false); },
-  'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat }),
+  'budget-detail': (d) => openSheet({ kind: 'catDetail', cat: d.cat, month: budgetMonth() }),
+  'b-month': (d) => { const m = shiftMonth(budgetMonth(), Number(d.dir)); S.bMonth = m < TODAY.slice(0, 7) ? m : ''; render(); },
   balance: () => openSheet({ kind: 'balance' }),
   'bal-goal': (d) => {
     const g = goalOf(d.id), net = balanceInfo().net;
@@ -1755,6 +1787,22 @@ const ACT = {
       if (!r.ok) return r.error;
       await rememberPin(v.pin);
     },
+  }),
+  'remind-toggle': async () => {
+    if (S.remindBusy) return;
+    const { on, time } = META.reminder;
+    S.remindBusy = true; render();
+    let err;
+    try { err = await saveReminder(!on, time); } catch (e) { err = e.message; if (e instanceof AuthError) { S.remindBusy = false; return onAuthExpired(); } }
+    S.remindBusy = false;
+    if (S.unlocked) render();
+    toast(err || (on ? 'Đã tắt nhắc ghi chi tiêu' : `Đã bật, nhắc lúc ${time} mỗi ngày`));
+  },
+  'remind-time': () => openForm({
+    title: 'Giờ nhắc ghi chi tiêu', done: 'Đã lưu giờ nhắc',
+    values: { time: META.reminder.time },
+    fields: [{ key: 'time', label: 'Nhắc mỗi ngày lúc', type: 'time' }],
+    onSave: (v) => /^\d{2}:\d{2}$/.test(v.time || '') ? saveReminder(META.reminder.on, v.time) : 'Chọn giờ nhắc',
   }),
   'email-edit': () => openForm({
     title: 'Email nhận cảnh báo', done: 'Đã lưu email',
